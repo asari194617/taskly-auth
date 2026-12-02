@@ -14,7 +14,7 @@ export function PasskeyBrowserHelp() {
   }
 
   return <aside id="passkey-browser-help" className="passkey-browser-help" aria-label={tr("パスキーの利用について", "Using passkeys")}>
-    <p>{tr("Google アプリ内ではパスキーを利用できない場合があります。パスワードまたはメールコードでもログインできます。", "Passkeys may be unavailable in the Google app. You can also sign in with your password or an email code.")}</p>
+    <p>{tr("Google アプリ内ではパスキーを利用できない場合があります。ここから続ける場合は、別のログイン方法を選んでください。", "Passkeys may be unavailable in the Google app. To continue here, choose another sign-in method.")}</p>
     <p>{tr("パスキーを使う場合は、下のリンクをコピーして Safari で開き、Taskly からログインをやり直してください。", "To use a passkey, copy the link below, open it in Safari, and start signing in again from Taskly.")}</p>
     <a className="passkey-login-link" href={tasklyLoginURL}>{tasklyLoginURL}</a>
     <Button type="button" fullWidth onClick={() => void copyLoginLink()}>{tr("ログイン用リンクをコピー", "Copy sign-in link")}</Button>

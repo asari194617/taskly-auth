@@ -79,9 +79,10 @@ function LoginApp() {
 
   async function signIn(fields: { password?: string; code?: string; totp?: string; recovery_code?: string }) {
     if (!flow) return;
+    const challenge = step === "mfa" ? flow.challenge : "";
     const response = await request("/auth/login", {
       email: flow.email, password: fields.password ?? "", code: fields.code ?? "",
-      totp: fields.totp ?? "", recovery_code: fields.recovery_code ?? "", auth_challenge: flow.challenge,
+      totp: fields.totp ?? "", recovery_code: fields.recovery_code ?? "", auth_challenge: challenge,
     });
     const payload = await json<LoginPayload>(response).catch((): LoginPayload => ({}));
     if (response.status === 202 && payload.mfa_required && payload.auth_challenge) {
@@ -91,11 +92,19 @@ function LoginApp() {
       return;
     }
     if (!response.ok || response.status === 202) {
-      if (flow.challenge) {
+      if (challenge) {
         flow.challenge = "";
         saveFlow(flow, sessionStorage);
         setRestart(true);
+      }
+      if (response.status === 429) {
+        setError(tr("試行回数の上限に達しました。時間をおいてからお試しください。", "Too many attempts. Wait a while and try again."));
+      } else if (response.status >= 500) {
+        setError(tr("現在ログインできません。しばらくしてからお試しください。", "Sign-in is temporarily unavailable. Try again later."));
+      } else if (challenge) {
         setError(tr("認証できませんでした。パスワードからやり直してください。", "Authentication failed. Please start again with your password."));
+      } else if (step === "mail-code") {
+        setError(tr("メールコードでログインできませんでした。パスワード未設定の場合は、送信から10分以内の最新のコードをお試しください。", "Could not sign in with an email code. If you have no password set, try the latest code within 10 minutes of requesting it."));
       } else setError(tr("認証できませんでした。入力内容を確認してください。", "Authentication failed. Check your details and try again."));
       return;
     }
@@ -125,14 +134,13 @@ function LoginApp() {
     finally { setBusyAction(null); }
   }
 
-  async function sendCode(destination?: string) {
+  async function sendCode() {
     if (!flow || busy) return;
     setError(""); setNotice(""); setBusyAction("send-code");
     try {
       const response = await request("/auth/request-code", { email: flow.email });
       if (!response.ok) throw response;
-      if (destination) location.assign(destination);
-      else setNotice(tr("メールコードを送信しました。", "Email code sent."));
+      setNotice(tr("送信をリクエストしました。メールが届いたら最新のコードを入力してください。", "Code requested. If you receive an email, enter the latest code."));
     } catch (cause) { reportAuthError("email-code.send", cause, cause instanceof Response ? { status: cause.status, endpoint: "/auth/request-code" } : {}); setError(tr("コードを送信できませんでした。", "Could not send the code.")); }
     finally { setBusyAction(null); }
   }
@@ -198,7 +206,10 @@ function LoginApp() {
     <p className="eyebrow">{progress}</p><h1>{title}</h1>
     {step === "email" && <p>{tr("学校のメールアドレスで続行します。", "Continue with your school email address.")}</p>}
     {step === "password" && <><p id="email-display" className="account-email">{flow?.email}</p><a className="back-link" href="/login">{tr("メールアドレスを変更", "Change email address")}</a></>}
-    {step === "mail-code" && <p>{tr("送信した6桁のコードを入力してください。", "Enter the six-digit code we sent.")}</p>}
+    {!invalid && step === "mail-code" && <p>{tr(
+      "メールコードだけでログインできるのは、パスワードを設定しておらず、メールコードが有効な場合です。パスワードを設定済みの方は、パスワード入力に戻り、次の画面でメールコードを選んでください。",
+      "You can sign in with an email code alone if email codes are enabled and you haven’t set a password. If you have a password, go back, enter it, then select Email code on the next screen.",
+    )}</p>}
     {step === "mfa" && <p>{tr("設定済みの方法で本人確認を行います。", "Verify your identity using a method you have set up.")}</p>}
     <MfaFeedback error={displayedError} notice={notice} />
     {restart && <a id="restart" href="/password">{tr("パスワード入力に戻る", "Return to password entry")}</a>}
@@ -221,7 +232,10 @@ function LoginApp() {
         autoFocus
       />}
       {step === "password" && <TextField id="password" type="password" label={tr("パスワード", "Password")} showLabel required autoComplete="current-password" value={password} onChange={setPassword} autoFocus />}
-      {step === "mail-code" && <TextField id="code" label={tr("メールコード", "Email code")} showLabel required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" value={factor} onChange={setFactor} autoFocus />}
+      {step === "mail-code" && <>
+        <Button id="send-code" type="button" fullWidth onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("メールコードを送信", "Send email code")}</BusyLabel></Button>
+        <TextField id="code" label={tr("メールに届いた6桁のコード", "Six-digit code from your email")} showLabel required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" value={factor} onChange={setFactor} />
+      </>}
       {step === "mfa" && <><MfaMethodSelector method={method} methods={["totp", "code", "recovery"]} onChange={(value) => { setMethod(value as typeof method); setFactor(""); }} />
         <MfaCodeField method={method} value={factor} onChange={setFactor} />
         {method === "code" && <Button id="mfa-send-code" type="button" onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("メールコードを送信", "Send email code")}</BusyLabel></Button>}</>}
@@ -229,13 +243,12 @@ function LoginApp() {
     </form>}
     {!invalid && step === "password" && <div className="alternative-actions">
       <p>{tr("別の方法でログイン", "Sign in another way")}</p>
-      <Button id="send-code" type="button" fullWidth onClick={() => void sendCode("/mail-code")} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("メールコードを送信", "Send email code")}</BusyLabel></Button>
+      <Button type="button" fullWidth onClick={() => location.assign("/mail-code")} disabled={busy}>{tr("メールコードを使う（パスワード未設定）", "Email code (no password set)")}</Button>
       <Button id="passkey" type="button" fullWidth onClick={() => void passkeyLogin()} disabled={busy || passkeyAvailability !== "available"} aria-describedby={showPasskeyBrowserHelp ? "passkey-browser-help" : passkeyAvailability === "unavailable" ? "passkey-unavailable" : undefined}><BusyLabel busy={busyAction === "passkey"}>{tr("パスキーを使う", "Use a passkey")}</BusyLabel></Button>
       {showPasskeyBrowserHelp && <PasskeyBrowserHelp />}
       {passkeyAvailability === "unavailable" && <p id="passkey-unavailable">{tr("このブラウザはパスキーに対応していません。別の方法でログインしてください。", "This browser does not support passkeys. Sign in using another method.")}</p>}
     </div>}
-    {!invalid && step === "mail-code" && <div className="alternative-actions"><Button id="resend-code" type="button" fullWidth onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("コードを再送信", "Resend code")}</BusyLabel></Button><a href="/password">{tr("パスワード入力に戻る", "Return to password entry")}</a></div>}
-    {!invalid && step === "mfa" && <p className="footer-note"><a href="/password">{tr("パスワード入力に戻る", "Return to password entry")}</a></p>}
+    {!invalid && !restart && (step === "mail-code" || step === "mfa") && <p className="footer-note"><a href="/password">{tr("パスワード入力に戻る", "Return to password entry")}</a></p>}
     <AuthFooter />
   </main></CharcoalProvider>;
 }
