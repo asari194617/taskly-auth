@@ -65,6 +65,13 @@ def ui_json_request(path, body=None):
         return exc
 
 
+def assert_login_step(address, expected):
+    response = ui_json_request("/auth/login/step", {"email": address})
+    assert response.status == 200, response.read()
+    assert "Set-Cookie" not in response.headers
+    assert json.load(response) == {"step": expected}
+
+
 def internal_block_request(user_id, payload, token=internal_token):
     req = urllib.request.Request(
         api + f"/internal/users/{user_id}/block",
@@ -149,6 +156,12 @@ assert b'id="app"' in response.read()
 response = request(ui + "/password")
 assert response.status == 200, response.status
 assert b'id="app"' in response.read()
+school_email = email.lower().endswith("@nagaoka-ct.ac.jp")
+if school_email:
+    assert_login_step(f" {email.upper()} ", "password")
+assert ui_json_request("/auth/login/step", {"email": "invalid"}).status == 400
+assert ui_json_request("/auth/login/step", {"email": "outside@example.test"}).status == 400
+assert request(api + "/auth/login/step", {}).status == 403
 passkey_begin = ui_json_request("/auth/passkey/begin", {"email": email})
 assert passkey_begin.status == 401, passkey_begin.read()
 assert ui_json_request("/auth/passkeys").status == 401
@@ -398,6 +411,8 @@ response = internal_block_request(user_id, {"active": True, "reason": "smoke tes
 assert response.status == 200, response.read()
 assert json.load(response)["active"] is True
 assert ui_json_request("/auth/password/status").status == 401
+if school_email:
+    assert_login_step(email, "mail-code")
 response = internal_block_request(user_id, {"active": False})
 assert response.status == 200, response.read()
 assert json.load(response)["active"] is False
@@ -419,6 +434,8 @@ response = internal_lifecycle_request(user_id, {"deleted": True, "deleted_at": d
 assert response.status == 200, response.read()
 assert json.load(response)["deleted_at"] == deleted_at
 assert ui_json_request("/auth/login", {"email": email, "password": password}).status == 401
+if school_email:
+    assert_login_step(email, "mail-code")
 response = internal_lifecycle_request(user_id, {"deleted": True, "deleted_at": deleted_at})
 assert response.status == 200, response.read()
 # Restoration reopens the existing account and keeps its old session invalid.
@@ -440,7 +457,7 @@ assert response.status == 204, response.read()
 response = internal_lifecycle_request(user_id, {"deleted": False})
 assert response.status == 404, response.read()
 
-projection_email = "projection-smoke@example.test"
+projection_email = "projection-smoke@nagaoka-ct.ac.jp"
 response = internal_user_request("POST", "/internal/users", {
     "email": projection_email, "display_name": "Projection Smoke", "notification_lang": "ja",
 })
@@ -448,6 +465,8 @@ assert response.status == 201, response.read()
 projection = json.load(response)
 assert projection["created"] is True
 projection_id = projection["id"]
+for address in [projection_email, f"unknown-{secrets.token_hex(8)}@nagaoka-ct.ac.jp"]:
+    assert_login_step(address, "mail-code")
 response = internal_user_request("POST", "/internal/users", {
     "email": projection_email, "display_name": "Ignored Retry", "notification_lang": "en",
 })

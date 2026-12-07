@@ -1,9 +1,12 @@
+export type LoginMethodStep = "password" | "mail-code";
+
 export interface LoginFlow {
   email: string;
   requestID: string;
   next: "" | "passkeys" | "security" | "profile" | "login-history";
   nextSection: SecurityDetailSection | "";
   challenge: string;
+  methodStep?: LoginMethodStep;
 }
 
 const key = "taskly-auth-login-flow";
@@ -21,6 +24,10 @@ export function schoolEmailLocalPart(value: string): string {
 export function normalizeLoginEmail(value: string): string | null {
   const localPart = schoolEmailLocalPart(value.trim()).toLowerCase();
   return localPartPattern.test(localPart) ? `${localPart}${schoolEmailSuffix}` : null;
+}
+
+export function isLoginMethodStep(value: unknown): value is LoginMethodStep {
+  return value === "password" || value === "mail-code";
 }
 
 export const securityDetailSections = ["email", "totp", "recovery", "password", "passkeys"] as const;
@@ -50,7 +57,7 @@ export function startFlow(search: string, storage: Storage): LoginFlow | null {
   if (!requestID && !next) {
     const previous = loadFlow(storage);
     if (previous) {
-      const restarted = { ...previous, email: "", challenge: "" };
+      const restarted = { ...previous, email: "", challenge: "", methodStep: undefined };
       saveFlow(restarted, storage);
       return restarted;
     }
@@ -71,6 +78,7 @@ export function loadFlow(storage: Storage): LoginFlow | null {
     const value = JSON.parse(storage.getItem(key) ?? "null") as LoginFlow | null;
     if (!value || typeof value.email !== "string" || typeof value.challenge !== "string" ||
         typeof value.requestID !== "string" || !["", "passkeys", "security", "profile", "login-history"].includes(value.next)) return null;
+    if (value.methodStep !== undefined && !isLoginMethodStep(value.methodStep)) return null;
     if (!value.next && !requestIDPattern.test(value.requestID)) return null;
     const nextSection = value.nextSection ?? "";
     if (nextSection !== "" && (value.next !== "security" || !securityDetailSection(nextSection))) return null;

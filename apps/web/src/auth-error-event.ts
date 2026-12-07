@@ -4,7 +4,7 @@ export const authErrorOperations = ["passkey.support", "passkey.begin", "passkey
 export type AuthErrorOperation = typeof authErrorOperations[number];
 const errorNames = ["Error", "TypeError", "SyntaxError", "RangeError", "NotAllowedError", "NotSupportedError", "SecurityError", "InvalidStateError", "AbortError", "TimeoutError", "NetworkError", "UnknownError", "HttpError", "Unavailable"];
 const pages = ["/login", "/password", "/mail-code", "/mfa", "/security", "/profile", "/passkeys", "/login-history", "/logout"];
-const endpoints = ["/auth/login", "/auth/request-code", "/auth/passkey/begin", "/auth/passkey/finish", "/auth/security/step-up/status", "/auth/security/step-up/request-code", "/auth/security/step-up/verify", "/auth/logout", "/auth/profile", "/auth/login-history", "/auth/login-history/export"];
+const endpoints = ["/auth/login", "/auth/login/step", "/auth/request-code", "/auth/passkey/begin", "/auth/passkey/finish", "/auth/security/step-up/status", "/auth/security/step-up/request-code", "/auth/security/step-up/verify", "/auth/logout", "/auth/profile", "/auth/login-history", "/auth/login-history/export"];
 
 export interface AuthErrorDetails { endpoint?: string; status?: number }
 const browserNames: Record<string, string> = { GSA: "Google app", CriOS: "Chrome", Chrome: "Chrome", FxiOS: "Firefox", Firefox: "Firefox", Edg: "Edge", Version: "Safari" };

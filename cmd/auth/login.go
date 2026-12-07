@@ -45,6 +45,53 @@ func (a *app) requireUI(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+func (a *app) loginStep(w http.ResponseWriter, r *http.Request) {
+	if !a.requireUI(w, r) {
+		return
+	}
+	var input struct {
+		Email string `json:"email"`
+	}
+	if !parseJSON(w, r, &input) {
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	if !validEmail(email) || !strings.HasSuffix(email, "@nagaoka-ct.ac.jp") {
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	limited, err := a.authSourceLimited(r, "auth-login-step-source:")
+	if err != nil {
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+		return
+	}
+	if limited {
+		oauthError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+
+	// Return the same step for passwordless, unknown, deleted and blocked accounts.
+	// This hint changes navigation only. Login still checks the current account and credentials.
+	var passwordStep bool
+	err = a.db.QueryRowContext(r.Context(), `
+		SELECT EXISTS (
+			SELECT 1 FROM users u
+			WHERE u.email=? AND BINARY LOWER(u.email)=BINARY ? AND u.is_deleted=0 AND LENGTH(u.hashed_password)>0
+			AND NOT EXISTS (
+				SELECT 1 FROM blocks b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>UTC_TIMESTAMP())
+			)
+		)`, email, email).Scan(&passwordStep)
+	if err != nil {
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+		return
+	}
+	step := "mail-code"
+	if passwordStep {
+		step = "password"
+	}
+	jsonResponse(w, http.StatusOK, map[string]string{"step": step})
+}
+
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	if !a.requireUI(w, r) {
 		return

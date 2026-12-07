@@ -268,9 +268,7 @@ func (a *app) sourceRateLimited(ctx context.Context, key string) (bool, error) {
 	return a.rateLimitedWithLimit(ctx, key, 30)
 }
 
-// Unknown addresses consume only a source budget. Known accounts share one
-// budget across login, passkeys and code requests, regardless of spelling.
-func (a *app) authAttemptLimited(r *http.Request, userID uint64) (bool, error) {
+func (a *app) authSourceLimited(r *http.Request, prefix string) (bool, error) {
 	visitor, _, _ := loginRequestEvidence(r, a.historyTrustedProxyPeer)
 	ip := ""
 	if visitor != nil {
@@ -281,7 +279,13 @@ func (a *app) authAttemptLimited(r *http.Request, userID uint64) (bool, error) {
 			ip = host
 		}
 	}
-	limited, err := a.sourceRateLimited(r.Context(), "auth-source:"+ip)
+	return a.sourceRateLimited(r.Context(), prefix+ip)
+}
+
+// Unknown addresses consume only a source budget. Known accounts share one
+// budget across login, passkeys and code requests, regardless of spelling.
+func (a *app) authAttemptLimited(r *http.Request, userID uint64) (bool, error) {
+	limited, err := a.authSourceLimited(r, "auth-source:")
 	if err != nil || limited || userID == 0 {
 		return limited, err
 	}
