@@ -1,0 +1,161 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html style="background-color:#f7f7f7" dir="ltr" lang="ja">
+  <head>
+    <meta content="text/html; charset=UTF-8" http-equiv="Content-Type" />
+    <meta name="x-apple-disable-message-reformatting" />
+    <title>ログインコード</title>
+    <style>
+      @font-face {
+        font-family: 'Roboto';
+        font-style: normal;
+        font-weight: 400;
+        mso-font-alt: 'Verdana';
+        src: url(https://fonts.gstatic.com/s/roboto/v27/KFOmCnqEu92Fr1Mu4mxKKTU1Kg.woff2) format('woff2');
+      }
+
+      * {
+        font-family: 'Roboto', Verdana;
+      }
+    </style></head
+  ><!--$--><!--html--><!--head-->
+  <table
+    align="center"
+    width="100%"
+    border="0"
+    cellpadding="0"
+    cellspacing="0"
+    role="presentation">
+    <tbody>
+      <tr>
+        <td>
+          <table
+            align="center"
+            width="100%"
+            border="0"
+            cellpadding="0"
+            cellspacing="0"
+            role="presentation"
+            style="width:100%;max-width:448px">
+            <tbody>
+              <tr>
+                <td>
+                  <table
+                    align="center"
+                    width="100%"
+                    border="0"
+                    cellpadding="0"
+                    cellspacing="0"
+                    role="presentation"
+                    style="border-radius:12px;background-color:rgb(255,255,255);border-style:solid;border-width:1px;border-color:rgb(229,229,229)">
+                    <tbody>
+                      <tr>
+                        <td style="padding:16px">
+                          <p style="margin:0">
+                            <a
+                              href="https://taskly.iy0306.com"
+                              style="color:#067df7;text-decoration-line:none"
+                              target="_blank"
+                              >Webサイト</a
+                            >で、リアルタイムで分かりやすい情報を見てみましょう
+                          </p>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <table
+                    align="center"
+                    width="100%"
+                    border="0"
+                    cellpadding="0"
+                    cellspacing="0"
+                    role="presentation"
+                    style="border-radius:12px;background-color:rgb(255,255,255);border-style:solid;border-width:1px;border-color:rgb(229,229,229);margin-top:16px">
+                    <tbody>
+                      <tr>
+                        <td style="padding:16px">
+                          <img
+                            alt="Taskly Logo"
+                            src="https://cdn.taskly.iy0306.com/assets/logo.jpg"
+                            style="display:block;outline:none;border:none;text-decoration:none;margin-bottom:8px;height:20px" />
+                          <h1
+                            class="text-primary"
+                            style="font-weight:700;font-size:18px;line-height:28px;margin:0;padding-bottom:8px">
+                            ログインコード
+                          </h1>
+                          <table
+                            align="center"
+                            width="100%"
+                            border="0"
+                            cellpadding="0"
+                            cellspacing="0"
+                            role="presentation">
+                            <tbody>
+                              <tr>
+                                <td>
+                                  <p
+                                    style="font-size:14px;line-height:24px;margin-top:16px;margin-bottom:16px">
+                                    {{.Email}}
+                                    さん
+                                  </p>
+                                  <p
+                                    class="text-muted"
+                                    style="font-size:14px;line-height:24px;margin-top:16px;margin-bottom:16px">
+                                    以下のコードを使用してログインしてください。
+                                  </p>
+                                  <p
+                                    style="font-size:14px;line-height:24px;margin-top:16px;margin-bottom:16px">
+                                    ログインコード:<!-- -->
+                                    <!-- -->
+                                    <span
+                                      style="font-size:18px;line-height:28px;font-weight:700"
+                                      >{{.Code}}</span
+                                    >
+                                  </p>
+                                  <hr
+                                    style="width:100%;border:none;border-color:transparent;border-top:1px solid #eaeaea" />
+                                  <p
+                                    class="text-muted"
+                                    style="font-size:14px;line-height:24px;margin-top:16px;margin-bottom:16px">
+                                    このコードは{{.ExpiryMinutes}}分で期限切れになります。心当たりがない場合はこのメールを無視してください。
+                                  </p>
+                                  <p
+                                    class="text-muted"
+                                    style="font-size:14px;line-height:24px;margin-top:16px;margin-bottom:16px">
+                                    このコードを他人と共有しないでください。
+                                  </p>
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <table
+                    align="center"
+                    width="100%"
+                    border="0"
+                    cellpadding="0"
+                    cellspacing="0"
+                    role="presentation">
+                    <tbody>
+                      <tr>
+                        <td style="padding-top:24px">
+                          <p
+                            style="font-size:12px;line-height:16px;text-align:center;color:rgb(209,213,220);margin:0">
+                            <br />このメールは自動送信されています。このメールアドレスに返信いただいても、メールを確認できません。<br />{{.SentAt}}<!-- -->時点での情報です。追加、更新、または削除される場合があります。
+                          </p>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <!--/$-->
+</html>

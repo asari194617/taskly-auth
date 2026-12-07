@@ -190,3 +190,5 @@ body[data-charcoal] .passkey-dialog-form { margin-top: 0; }
 body[data-charcoal] form { display: grid; gap: 16px; margin-top: var(--charcoal-space-40); }
 body[data-charcoal] .charcoal-text-field-root { width: 100%; }
 body[data-charcoal] .charcoal-button { max-width: 100%; }
+
+body[data-charcoal] .charcoal-button[aria-busy="true"] { opacity: 1; cursor: progress; }

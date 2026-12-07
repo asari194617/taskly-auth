@@ -5,7 +5,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("../src/login-flow.ts", import.meta.url), "utf8");
 const compiled = stripTypeScriptTypes(source, { mode: "strip" });
-const { startFlow, loadFlow, saveFlow, clearFlow, normalizeLoginEmail, parseLoginMfaMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+const { startFlow, loadFlow, saveFlow, clearFlow, normalizeLoginEmail, parseLoginMfaMethods, parseLoginMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
 const storage = () => {
   const values = new Map();
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
@@ -76,4 +76,25 @@ test("password verification supplies only supported login methods", () => {
   saveFlow(flow, tab);
   assert.deepEqual(loadFlow(tab).mfaMethods, ["code"]);
   assert.equal(startFlow("", tab).mfaMethods, undefined);
+});
+
+test("sign-in choices are preserved as returned, including one or zero available methods", () => {
+  assert.deepEqual(parseLoginMethods(["passkey"]), ["passkey"]);
+  assert.deepEqual(parseLoginMethods(["code", "recovery"]), ["code", "recovery"]);
+  assert.deepEqual(parseLoginMethods([]), []);
+  assert.deepEqual(parseLoginMethods(undefined), ["code", "totp", "passkey", "recovery"]);
+  for (const invalid of [null, ["password"], ["code", "code"], "passkey"]) {
+    assert.equal(parseLoginMethods(invalid), null);
+  }
+
+  const tab = storage();
+  const flow = startFlow(`?request_id=${requestID}`, tab);
+  flow.loginMethods = ["code"];
+  flow.mailCodeDelivery = "requested";
+  saveFlow(flow, tab);
+  assert.deepEqual(loadFlow(tab).loginMethods, ["code"]);
+  assert.equal(loadFlow(tab).mailCodeDelivery, "requested");
+  const restarted = startFlow("", tab);
+  assert.equal(restarted.loginMethods, undefined);
+  assert.equal(restarted.mailCodeDelivery, undefined);
 });
