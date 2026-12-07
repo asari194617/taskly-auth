@@ -65,11 +65,11 @@ def ui_json_request(path, body=None):
         return exc
 
 
-def assert_login_step(address, expected):
+def assert_login_step(address, expected, methods):
     response = ui_json_request("/auth/login/step", {"email": address})
     assert response.status == 200, response.read()
     assert "Set-Cookie" not in response.headers
-    assert json.load(response) == {"step": expected}
+    assert json.load(response) == {"step": expected, "methods": methods}
 
 
 def internal_block_request(user_id, payload, token=internal_token):
@@ -158,7 +158,7 @@ assert response.status == 200, response.status
 assert b'id="app"' in response.read()
 school_email = email.lower().endswith("@nagaoka-ct.ac.jp")
 if school_email:
-    assert_login_step(f" {email.upper()} ", "password")
+    assert_login_step(f" {email.upper()} ", "password", [])
 assert ui_json_request("/auth/login/step", {"email": "invalid"}).status == 400
 assert ui_json_request("/auth/login/step", {"email": "outside@example.test"}).status == 400
 assert request(api + "/auth/login/step", {}).status == 403
@@ -422,7 +422,7 @@ assert response.status == 200, response.read()
 assert json.load(response)["active"] is True
 assert ui_json_request("/auth/password/status").status == 401
 if school_email:
-    assert_login_step(email, "mail-code")
+    assert_login_step(email, "mail-code", ["code"])
 response = internal_block_request(user_id, {"active": False})
 assert response.status == 200, response.read()
 assert json.load(response)["active"] is False
@@ -445,7 +445,7 @@ assert response.status == 200, response.read()
 assert json.load(response)["deleted_at"] == deleted_at
 assert ui_json_request("/auth/login", {"email": email, "password": password}).status == 401
 if school_email:
-    assert_login_step(email, "mail-code")
+    assert_login_step(email, "mail-code", ["code"])
 response = internal_lifecycle_request(user_id, {"deleted": True, "deleted_at": deleted_at})
 assert response.status == 200, response.read()
 # Restoration reopens the existing account and keeps its old session invalid.
@@ -476,7 +476,7 @@ projection = json.load(response)
 assert projection["created"] is True
 projection_id = projection["id"]
 for address in [projection_email, f"unknown-{secrets.token_hex(8)}@nagaoka-ct.ac.jp"]:
-    assert_login_step(address, "mail-code")
+    assert_login_step(address, "mail-code", ["code"])
 response = internal_user_request("POST", "/internal/users", {
     "email": projection_email, "display_name": "Ignored Retry", "notification_lang": "en",
 })

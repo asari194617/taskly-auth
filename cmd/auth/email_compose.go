@@ -1,10 +1,13 @@
 package main
 
 import (
+	"embed"
 	"errors"
 	"fmt"
 	"html"
 	"strings"
+	"text/template"
+	"time"
 )
 
 type authCodePurpose string
@@ -34,11 +37,7 @@ func composeAuthCode(locale, email, code string, purpose authCodePurpose) (compo
 	var content copy
 	switch purpose {
 	case loginCodePurpose:
-		if locale == "en" {
-			content = copy{"Your login code", "Login code:", "Use the following code to sign in."}
-		} else {
-			content = copy{"ログインコード", "ログインコード:", "以下のコードを使用してログインしてください。"}
-		}
+		return composeLoginCodeMail(locale, email, code, time.Now())
 	case securityCodePurpose:
 		if locale == "en" {
 			content = copy{"Your security verification code", "Verification code:", "Enter this code to confirm a change to your authentication settings."}
@@ -74,4 +73,44 @@ func composeAuthCode(locale, email, code string, purpose authCodePurpose) (compo
 		html:    fmt.Sprintf("<!doctype html><html lang=%q><body>%s</body></html>", locale, strings.Join(escaped, "")),
 		text:    strings.Join(paragraphs, "\n\n"),
 	}, nil
+}
+
+//go:embed templates/login-code/*
+var loginCodeTemplateFiles embed.FS
+
+var loginCodeTemplates = template.Must(template.ParseFS(loginCodeTemplateFiles, "templates/login-code/*"))
+
+type loginCodeTemplateData struct {
+	Email         string
+	Code          string
+	ExpiryMinutes int
+	SentAt        string
+}
+
+func composeLoginCodeMail(locale, email, code string, now time.Time) (composedEmail, error) {
+	data := loginCodeTemplateData{
+		Email: email, Code: code, ExpiryMinutes: loginCodeExpiryMinutes,
+		SentAt: now.In(time.FixedZone("JST", 9*60*60)).Format("2006/01/02 15:04"),
+	}
+	var content composedEmail
+	for _, part := range []struct {
+		extension string
+		output    *string
+	}{
+		{".subject", &content.subject},
+		{".txt", &content.text},
+		{".html", &content.html},
+	} {
+		fields := data
+		if part.extension == ".html" {
+			// Keep the original email-client markup and escape user data in its HTML text nodes.
+			fields.Email = html.EscapeString(data.Email)
+		}
+		var output strings.Builder
+		if err := loginCodeTemplates.ExecuteTemplate(&output, locale+part.extension, fields); err != nil {
+			return composedEmail{}, err
+		}
+		*part.output = strings.TrimSpace(output.String())
+	}
+	return content, nil
 }

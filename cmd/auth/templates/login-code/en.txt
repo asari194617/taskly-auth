@@ -1,0 +1,22 @@
+Your login code
+
+Open Taskly https://taskly.iy0306.com for the latest information.
+
+
+YOUR LOGIN CODE
+
+Hi {{.Email}}
+
+Use the following code to sign in.
+
+Login code: {{.Code}}
+
+----------------------------------------
+
+This code expires in {{.ExpiryMinutes}} minutes. If you didn’t request it, you can ignore this email.
+
+Do not share this code with anyone.
+
+
+This is an automated email. Replies to this address are not monitored.
+{{.SentAt}} (Japan time). Information may change.

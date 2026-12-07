@@ -71,26 +71,36 @@ func (a *app) loginStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Return the same step for passwordless, unknown, deleted and blocked accounts.
-	// This hint changes navigation only. Login still checks the current account and credentials.
-	var passwordStep bool
+	// The response is a UI hint. Login checks the current account and credentials.
+	var hasPassword, emailAllowed, hasTOTP, hasRecovery, hasPasskey bool
 	err = a.db.QueryRowContext(r.Context(), `
-		SELECT EXISTS (
-			SELECT 1 FROM users u
-			WHERE u.email=? AND BINARY LOWER(u.email)=BINARY ? AND u.is_deleted=0 AND LENGTH(u.hashed_password)>0
+		SELECT COALESCE(LENGTH(u.hashed_password)>0,0), u.email_code_allowed,
+			EXISTS (SELECT 1 FROM totp_secrets t WHERE t.user_id=u.id AND t.is_active=1),
+			EXISTS (SELECT 1 FROM recovery_codes c WHERE c.user_id=u.id AND c.is_used=0),
+			EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id=u.id)
+		FROM users u
+		WHERE u.email=? AND BINARY LOWER(u.email)=BINARY ? AND u.is_deleted=0
 			AND NOT EXISTS (
 				SELECT 1 FROM blocks b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>UTC_TIMESTAMP())
-			)
-		)`, email, email).Scan(&passwordStep)
-	if err != nil {
+			)`, email, email).Scan(&hasPassword, &emailAllowed, &hasTOTP, &hasRecovery, &hasPasskey)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
 		return
 	}
+
 	step := "mail-code"
-	if passwordStep {
+	methods := make([]string, 0, 3)
+	if errors.Is(err, sql.ErrNoRows) {
+		methods = append(methods, "code")
+	} else if hasPassword {
 		step = "password"
+	} else {
+		methods = append(methods, loginMFAMethods(hasTOTP, emailAllowed, hasRecovery)...)
 	}
-	jsonResponse(w, http.StatusOK, map[string]string{"step": step})
+	if hasPasskey && a.webAuthn != nil {
+		methods = append(methods, "passkey")
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{"step": step, "methods": methods})
 }
 
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +190,10 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	a.loginWithFactor(w, r, id, input, proof)
 }
 
-const loginChallengeMaxAttempts = 5
+const (
+	loginChallengeMaxAttempts = 5
+	loginCodeExpiryMinutes    = 10
+)
 
 var (
 	errInvalidLoginFactor = errors.New("invalid login factor")
@@ -568,7 +581,7 @@ func (a *app) requestCode(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO auth_login_codes (user_id,email,hashed_code,expires_at) VALUES (?,?,?,?)`, id, currentEmail, digest(code), time.Now().UTC().Add(10*time.Minute))
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO auth_login_codes (user_id,email,hashed_code,expires_at) VALUES (?,?,?,?)`, id, currentEmail, digest(code), time.Now().UTC().Add(loginCodeExpiryMinutes*time.Minute))
 	if err != nil {
 		oauthError(w, 500, "server_error")
 		a.alerts.send("Taskly auth email code storage failed")
