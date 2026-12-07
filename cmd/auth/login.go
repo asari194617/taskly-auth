@@ -56,7 +56,7 @@ func (a *app) loginStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
-	if !validEmail(email) {
+	if !validEmail(email) || !strings.HasSuffix(email, "@nagaoka-ct.ac.jp") {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
