@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -127,22 +128,12 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	if hash.Valid {
 		proof.passwordHash = hash.String
 	}
-	if input.TOTP != "" {
-		if err := a.db.QueryRowContext(r.Context(), `SELECT secret FROM totp_secrets WHERE user_id=? AND is_active=1`, id).Scan(&proof.totpSecret); err != nil {
-			oauthError(w, 401, "invalid_credentials")
-			return
-		}
-	}
 	if input.Challenge != "" {
-		if input.Password != "" || !a.consumeChallenge(r, input.Challenge, id, authEpoch) {
-			oauthError(w, 401, "invalid_credentials")
+		if input.Password != "" || !hash.Valid || hash.String == "" {
+			oauthError(w, http.StatusUnauthorized, "login_restart_required")
 			return
 		}
-		if !a.verifySecondFactor(r, id, email, input, emailAllowed) {
-			oauthError(w, 401, "invalid_credentials")
-			return
-		}
-		a.finishLoginWithProof(w, r, id, "password_"+secondFactorMethod(input), proof)
+		a.loginWithFactor(w, r, id, input, proof)
 		return
 	}
 	if hash.Valid && hash.String != "" {
@@ -154,19 +145,18 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, 401, "invalid_credentials")
 			return
 		}
-		hasMFA := emailAllowed
-		var count int
-		if err := a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM totp_secrets WHERE user_id=? AND is_active=1`, id).Scan(&count); err != nil {
-			oauthError(w, 500, "server_error")
+		totpSecret, err := activeLoginTOTP(r.Context(), a.db, id)
+		if err != nil {
+			oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
 			return
 		}
-		hasMFA = hasMFA || count > 0
-		if err := a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM recovery_codes WHERE user_id=? AND is_used=0`, id).Scan(&count); err != nil {
-			oauthError(w, 500, "server_error")
+		var recoveryAvailable bool
+		if err := a.db.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM recovery_codes WHERE user_id=? AND is_used=0)`, id).Scan(&recoveryAvailable); err != nil {
+			oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
 			return
 		}
-		hasMFA = hasMFA || count > 0
-		if hasMFA {
+		methods := loginMFAMethods(totpSecret.Valid, emailAllowed, recoveryAvailable)
+		if len(methods) > 0 {
 			challenge, err := randomToken()
 			if err != nil {
 				oauthError(w, 500, "server_error")
@@ -177,30 +167,66 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 				oauthError(w, 500, "server_error")
 				return
 			}
-			jsonResponse(w, 202, map[string]any{"mfa_required": true, "auth_challenge": challenge, "expires_in": 300})
+			jsonResponse(w, 202, map[string]any{"mfa_required": true, "auth_challenge": challenge, "expires_in": 300, "methods": methods})
 			return
 		}
 		a.finishLoginWithProof(w, r, id, "password", proof)
 		return
 	}
-	if input.Password != "" || !a.verifySecondFactor(r, id, email, input, emailAllowed) {
-		oauthError(w, 401, "invalid_credentials")
+	if input.Password != "" {
+		oauthError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	a.finishLoginWithProof(w, r, id, secondFactorMethod(input), proof)
+	a.loginWithFactor(w, r, id, input, proof)
 }
 
-// Only call this after verifySecondFactor has accepted exactly one method.
-// The method recorded in history is derived from credentials verified by the
-// server, never from a client-provided history label.
-func secondFactorMethod(input loginInput) string {
+const loginChallengeMaxAttempts = 5
+
+var (
+	errInvalidLoginFactor = errors.New("invalid login factor")
+	errLoginRestart       = errors.New("login challenge expired or exhausted")
+)
+
+func loginMFAMethods(totpEnabled, emailAllowed, recoveryAvailable bool) []string {
+	var methods []string
+	if totpEnabled {
+		methods = append(methods, "totp")
+	} else if emailAllowed {
+		methods = append(methods, "code")
+	}
+	if recoveryAvailable {
+		methods = append(methods, "recovery")
+	}
+	return methods
+}
+
+func activeLoginTOTP(ctx context.Context, db rowQueryer, id uint64) (sql.NullString, error) {
+	var encrypted sql.NullString
+	err := db.QueryRowContext(ctx, `SELECT secret FROM totp_secrets WHERE user_id=? AND is_active=1`, id).Scan(&encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sql.NullString{}, nil
+	}
+	return encrypted, err
+}
+
+func (a *app) loginWithFactor(w http.ResponseWriter, r *http.Request, id uint64, input loginInput, proof loginProof) {
+	method, err := a.verifyLoginFactor(r.Context(), id, input, &proof)
 	switch {
-	case input.Code != "":
-		return "email_code"
-	case input.TOTP != "":
-		return "totp"
+	case errors.Is(err, errLoginRestart):
+		oauthError(w, http.StatusUnauthorized, "login_restart_required")
+	case errors.Is(err, errInvalidLoginFactor):
+		code := "invalid_credentials"
+		if input.Challenge != "" {
+			code = "invalid_factor"
+		}
+		oauthError(w, http.StatusUnauthorized, code)
+	case err != nil:
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
 	default:
-		return "recovery_code"
+		if input.Challenge != "" {
+			method = "password_" + method
+		}
+		a.finishLoginWithProof(w, r, id, method, proof)
 	}
 }
 
@@ -210,57 +236,99 @@ func (a *app) blocked(r *http.Request, id uint64) bool {
 	return err != nil || count > 0
 }
 
-func (a *app) consumeChallenge(r *http.Request, challenge string, id, authEpoch uint64) bool {
-	result, err := a.db.ExecContext(r.Context(), `DELETE FROM auth_challenges WHERE token_hash=? AND user_id=? AND auth_epoch=? AND expires_at>UTC_TIMESTAMP()`, digest(challenge), id, authEpoch)
+func (a *app) verifyLoginFactor(ctx context.Context, id uint64, input loginInput, proof *loginProof) (string, error) {
+	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false
+		return "", err
 	}
-	n, _ := result.RowsAffected()
-	return n == 1
+	defer tx.Rollback()
+
+	// Account settings, credential consumption and challenge updates use the same
+	// lock order as security settings changes.
+	var emailAllowed bool
+	var currentEmail string
+	err = tx.QueryRowContext(ctx, `SELECT email,email_code_allowed FROM users WHERE id=? AND auth_epoch=? AND is_deleted=0 FOR UPDATE`, id, proof.authEpoch).Scan(&currentEmail, &emailAllowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		if input.Challenge != "" {
+			return "", errLoginRestart
+		}
+		return "", errInvalidLoginFactor
+	}
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(currentEmail, proof.email) {
+		return "", errInvalidLoginFactor
+	}
+
+	var attempts int
+	challengeHash := digest(input.Challenge)
+	if input.Challenge != "" {
+		err = tx.QueryRowContext(ctx, `SELECT attempts FROM auth_challenges WHERE token_hash=? AND user_id=? AND auth_epoch=? AND expires_at>UTC_TIMESTAMP() FOR UPDATE`, challengeHash, id, proof.authEpoch).Scan(&attempts)
+		if errors.Is(err, sql.ErrNoRows) || attempts >= loginChallengeMaxAttempts {
+			return "", errLoginRestart
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+
+	totpSecret, err := activeLoginTOTP(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	method, err := a.consumeLoginFactor(ctx, tx, id, input, currentEmail, emailAllowed, totpSecret)
+	if err != nil && !errors.Is(err, errInvalidLoginFactor) {
+		return "", err
+	}
+	if input.Challenge != "" {
+		if err == nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM auth_challenges WHERE token_hash=?`, challengeHash); err != nil {
+				return "", err
+			}
+		} else {
+			attempts++
+			if _, err := tx.ExecContext(ctx, `UPDATE auth_challenges SET attempts=? WHERE token_hash=?`, attempts, challengeHash); err != nil {
+				return "", err
+			}
+			if attempts >= loginChallengeMaxAttempts {
+				err = errLoginRestart
+			}
+		}
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return "", commitErr
+	}
+	if method == "totp" {
+		proof.totpSecret = totpSecret.String
+	}
+	return method, err
 }
 
-func (a *app) verifySecondFactor(r *http.Request, id uint64, email string, input loginInput, emailAllowed bool) bool {
-	methods := 0
-	if input.Code != "" {
-		methods++
-	}
-	if input.TOTP != "" {
-		methods++
-	}
-	if input.Recovery != "" {
-		methods++
-	}
-	if methods != 1 {
-		return false
-	}
-	if input.Code != "" && emailAllowed {
-		return a.consumeEmailCode(r, id, email, input.Code)
-	}
-	if input.TOTP != "" {
-		tx, err := a.db.BeginTx(r.Context(), nil)
+func (a *app) consumeLoginFactor(ctx context.Context, tx *sql.Tx, id uint64, input loginInput, email string, emailAllowed bool, totpSecret sql.NullString) (string, error) {
+	switch {
+	case input.Code != "" && input.TOTP == "" && input.Recovery == "" && emailAllowed && !totpSecret.Valid:
+		return "email_code", consumeEmailCode(ctx, tx, id, email, input.Code)
+	case input.TOTP != "" && input.Code == "" && input.Recovery == "" && totpSecret.Valid:
+		err := a.consumeTOTPInTx(ctx, tx, id, totpSecret.String, input.TOTP)
+		if errors.Is(err, errInvalidTOTP) {
+			return "", errInvalidLoginFactor
+		}
+		return "totp", err
+	case input.Recovery != "" && input.Code == "" && input.TOTP == "":
+		result, err := tx.ExecContext(ctx, `UPDATE recovery_codes SET is_used=1 WHERE user_id=? AND hashed_code=? AND is_used=0`, id, digest(input.Recovery))
 		if err != nil {
-			return false
+			return "", err
 		}
-		defer tx.Rollback()
-		var currentID uint64
-		if err := tx.QueryRowContext(r.Context(), `SELECT id FROM users WHERE id=? AND is_deleted=0 FOR UPDATE`, id).Scan(&currentID); err != nil {
-			return false
-		}
-		var encrypted string
-		if err := tx.QueryRowContext(r.Context(), `SELECT secret FROM totp_secrets WHERE user_id=? AND is_active=1 FOR UPDATE`, id).Scan(&encrypted); err != nil {
-			return false
-		}
-		return a.consumeTOTPInTx(r.Context(), tx, id, encrypted, input.TOTP) == nil && tx.Commit() == nil
-	}
-	if input.Recovery != "" {
-		result, err := a.db.ExecContext(r.Context(), `UPDATE recovery_codes SET is_used=1 WHERE user_id=? AND hashed_code=? AND is_used=0`, id, digest(input.Recovery))
+		n, err := result.RowsAffected()
 		if err != nil {
-			return false
+			return "", err
 		}
-		n, _ := result.RowsAffected()
-		return n == 1
+		if n == 1 {
+			return "recovery_code", nil
+		}
 	}
-	return false
+	return "", errInvalidLoginFactor
 }
 
 func osEnv(key string) string { return strings.TrimSpace(env(key, "")) }
@@ -289,48 +357,43 @@ func decryptTOTP(encoded, key string) (string, error) {
 	return string(plain), err
 }
 
-func (a *app) consumeEmailCode(r *http.Request, userID uint64, email, code string) bool {
+func consumeEmailCode(ctx context.Context, tx *sql.Tx, userID uint64, currentEmail, code string) error {
 	if len(code) != 6 {
-		return false
-	}
-	tx, err := a.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		return false
-	}
-	defer tx.Rollback()
-	// Lock the account before its email codes, matching the order used by user
-	// updates. A code must never verify an address reassigned to another user.
-	var currentEmail string
-	var emailAllowed bool
-	if err := tx.QueryRowContext(r.Context(), `SELECT email,email_code_allowed FROM users WHERE id=? AND is_deleted=0 FOR UPDATE`, userID).Scan(&currentEmail, &emailAllowed); err != nil || !strings.EqualFold(currentEmail, email) || !emailAllowed {
-		return false
+		return errInvalidLoginFactor
 	}
 	var codeID uint64
 	var hashed string
 	var expires time.Time
 	var consumed, locked sql.NullTime
 	var attempts int
-	err = tx.QueryRowContext(r.Context(), `SELECT id,hashed_code,expires_at,consumed_at,locked_until,failed_attempts FROM auth_login_codes WHERE user_id=? AND BINARY email=BINARY ? ORDER BY id DESC LIMIT 1 FOR UPDATE`, userID, currentEmail).Scan(&codeID, &hashed, &expires, &consumed, &locked, &attempts)
-	if err != nil || consumed.Valid || time.Now().UTC().After(expires) || (locked.Valid && time.Now().UTC().Before(locked.Time)) {
-		return false
+	err := tx.QueryRowContext(ctx, `SELECT id,hashed_code,expires_at,consumed_at,locked_until,failed_attempts FROM auth_login_codes WHERE user_id=? AND BINARY email=BINARY ? ORDER BY id DESC LIMIT 1 FOR UPDATE`, userID, currentEmail).Scan(&codeID, &hashed, &expires, &consumed, &locked, &attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errInvalidLoginFactor
+	}
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if consumed.Valid || !now.Before(expires) || (locked.Valid && now.Before(locked.Time)) {
+		return errInvalidLoginFactor
 	}
 	if !equal(hashed, digest(code)) {
 		attempts++
 		if attempts >= 5 {
-			_, _ = tx.ExecContext(r.Context(), `UPDATE auth_login_codes SET failed_attempts=?,locked_until=expires_at WHERE id=?`, attempts, codeID)
+			_, err = tx.ExecContext(ctx, `UPDATE auth_login_codes SET failed_attempts=?,locked_until=expires_at WHERE id=?`, attempts, codeID)
 		} else {
-			_, _ = tx.ExecContext(r.Context(), `UPDATE auth_login_codes SET failed_attempts=? WHERE id=?`, attempts, codeID)
+			_, err = tx.ExecContext(ctx, `UPDATE auth_login_codes SET failed_attempts=? WHERE id=?`, attempts, codeID)
 		}
-		_ = tx.Commit()
-		return false
+		if err != nil {
+			return err
+		}
+		return errInvalidLoginFactor
 	}
-	if _, err := tx.ExecContext(r.Context(), `UPDATE auth_login_codes SET consumed_at=UTC_TIMESTAMP() WHERE id=?`, codeID); err != nil {
-		return false
+	if _, err := tx.ExecContext(ctx, `UPDATE auth_login_codes SET consumed_at=UTC_TIMESTAMP() WHERE id=?`, codeID); err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(r.Context(), `INSERT INTO auth_email_verifications (user_id,email,verified_at) VALUES (?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE email=VALUES(email),hashed_code=NULL,expires_at=NULL,failed_attempts=0,verified_at=UTC_TIMESTAMP(),requested_at=NULL`, userID, currentEmail); err != nil {
-		return false
-	}
-	return tx.Commit() == nil
+	_, err = tx.ExecContext(ctx, `INSERT INTO auth_email_verifications (user_id,email,verified_at) VALUES (?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE email=VALUES(email),hashed_code=NULL,expires_at=NULL,failed_attempts=0,verified_at=UTC_TIMESTAMP(),requested_at=NULL`, userID, currentEmail)
+	return err
 }
 
 func (a *app) finishLogin(w http.ResponseWriter, r *http.Request, id uint64, method string) {
@@ -494,6 +557,15 @@ func (a *app) requestCode(w http.ResponseWriter, r *http.Request) {
 	var currentEmail string
 	if err := tx.QueryRowContext(r.Context(), `SELECT email FROM users WHERE id=? AND is_deleted=0 AND email_code_allowed=1 FOR UPDATE`, id).Scan(&currentEmail); err != nil || currentEmail != registeredEmail {
 		w.WriteHeader(202)
+		return
+	}
+	totpSecret, err := activeLoginTOTP(r.Context(), tx, id)
+	if err != nil {
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+		return
+	}
+	if totpSecret.Valid {
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	_, err = tx.ExecContext(r.Context(), `INSERT INTO auth_login_codes (user_id,email,hashed_code,expires_at) VALUES (?,?,?,?)`, id, currentEmail, digest(code), time.Now().UTC().Add(10*time.Minute))

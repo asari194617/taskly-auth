@@ -14,11 +14,15 @@ Status: implemented behind migration gate; existing-passkey device login verifie
 - `GET /auth/passkeys` はログイン済みの本人の ID・表示名・作成日時だけを返す。公開鍵・署名カウンタは返さない。
 - `POST /auth/passkey/register/begin` は本人の既存クレデンシャルを exclude list に含む登録オプションと5分の一回限りの要求 ID を返す。
 - `POST /auth/passkey/register/finish` は要求 ID とブラウザの attestation を検証し、同一ユーザーの新規行として保存する。要求 ID は成功・失敗を問わず一度だけ使える。
-- `POST /auth/passkey/rename` と `POST /auth/passkey/delete` は本人のパスキー ID だけを対象にする。表示名は空白除去後1〜64文字。最後のパスキーを削除する際は、パスワードまたはメールコードでログイン可能な場合に限る。
+- `POST /auth/passkey/rename` と `POST /auth/passkey/delete` は本人のパスキー ID だけを対象にする。表示名は空白除去後1〜64文字。最後のパスキーを削除する際は、パスワード、メールコード、または有効な TOTP でログイン可能な場合に限る。
 - 登録・名前変更・削除は直近10分以内に認証サービスへログインしたセッションだけを許可する。期限切れの場合、管理画面から再ログインする。
 - 全 API は認証 UI と一致する `Origin` と `X-Auth-UI: 1` を要求する。認証・移行ゲート `AUTH_MIGRATION_READY=0` の本番環境では503を返す。
 
 ## 失敗と展開
+
+### パスキーでのログイン
+
+パスキーはパスワードを入力せずに利用できる。WebAuthn のユーザー検証を必須にし、端末の PIN や生体認証などで本人確認した結果をサーバーで検証する。画面遷移は [ログイン仕様](login-flow.md) を参照。
 
 ### iOS Google アプリ内からのログイン
 

@@ -371,20 +371,27 @@ assert len(second_codes) == 10 and set(first_codes).isdisjoint(second_codes)
 assert json.load(ui_json_request("/auth/recovery/status")) == {"issued": True, "remaining": 10}
 response = ui_json_request("/auth/login", {"email": email, "password": password})
 assert response.status == 202, response.read()
-old_challenge = json.load(response)["auth_challenge"]
-assert ui_json_request("/auth/login", {"email": email, "auth_challenge": old_challenge,
-                                       "recovery_code": first_codes[0]}).status == 401
-response = ui_json_request("/auth/login", {"email": email, "password": password})
-assert response.status == 202, response.read()
-new_challenge = json.load(response)["auth_challenge"]
-response = ui_json_request("/auth/login", {"email": email, "auth_challenge": new_challenge,
+recovery_login = json.load(response)
+assert recovery_login["methods"] == ["recovery"]
+challenge = recovery_login["auth_challenge"]
+response = ui_json_request("/auth/login", {"email": email, "auth_challenge": challenge,
+                                           "recovery_code": first_codes[0]})
+assert response.status == 401, response.read()
+assert json.load(response)["error"] == "invalid_factor"
+response = ui_json_request("/auth/login", {"email": email, "auth_challenge": challenge,
                                            "recovery_code": second_codes[0]})
 assert response.status == 200, response.read()
+assert json.load(ui_json_request("/auth/recovery/status")) == {"issued": True, "remaining": 9}
+response = ui_json_request("/auth/login", {"email": email, "auth_challenge": challenge,
+                                           "recovery_code": second_codes[1]})
+assert response.status == 401, response.read()
+assert json.load(response)["error"] == "login_restart_required"
 assert json.load(ui_json_request("/auth/recovery/status")) == {"issued": True, "remaining": 9}
 
 response = ui_json_request("/auth/totp/status")
 assert response.status == 200, response.read()
 assert json.load(response)["enabled"] is False
+assert ui_json_request("/auth/email-code/settings", {"enabled": True}).status == 204
 assert ui_json_request("/auth/totp/setup", {"unexpected": True}).status == 400
 response = ui_json_request("/auth/totp/setup", {})
 assert response.status == 200, response.read()
@@ -397,7 +404,9 @@ assert response.status == 204, response.read()
 assert json.load(ui_json_request("/auth/totp/status"))["enabled"] is True
 response = ui_json_request("/auth/login", {"email": email, "password": password})
 assert response.status == 202, response.read()
-totp_challenge = json.load(response)["auth_challenge"]
+totp_login = json.load(response)
+assert totp_login["methods"] == ["totp", "recovery"]
+totp_challenge = totp_login["auth_challenge"]
 login_totp_code = next_totp_code(totp_setup["secret"], code)
 response = ui_json_request("/auth/login", {"email": email, "auth_challenge": totp_challenge,
                                            "totp": login_totp_code})
@@ -405,6 +414,7 @@ assert response.status == 200, response.read()
 response = ui_json_request("/auth/totp/disable", {"code": next_totp_code(totp_setup["secret"], login_totp_code)})
 assert response.status == 204, response.read()
 assert json.load(ui_json_request("/auth/totp/status"))["enabled"] is False
+assert ui_json_request("/auth/email-code/settings", {"enabled": False}).status == 204
 
 assert internal_block_request(user_id, {"active": True}, "wrong-token").status == 401
 response = internal_block_request(user_id, {"active": True, "reason": "smoke test"})

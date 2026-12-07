@@ -1,11 +1,22 @@
 export type LoginMethodStep = "password" | "mail-code";
 
+const legacyMfaMethods = ["totp", "code", "recovery"] as const;
+export type LoginFactorMethod = typeof legacyMfaMethods[number];
+
+export function parseLoginMfaMethods(value: unknown): LoginFactorMethod[] | null {
+  // Older API releases did not return a method list.
+  if (value === undefined) return [...legacyMfaMethods];
+  if (!Array.isArray(value) || value.length === 0 || new Set(value).size !== value.length) return null;
+  return value.every((method) => legacyMfaMethods.some((known) => method === known)) ? value : null;
+}
+
 export interface LoginFlow {
   email: string;
   requestID: string;
   next: "" | "passkeys" | "security" | "profile" | "login-history";
   nextSection: SecurityDetailSection | "";
   challenge: string;
+  mfaMethods?: LoginFactorMethod[];
   methodStep?: LoginMethodStep;
 }
 
@@ -57,7 +68,7 @@ export function startFlow(search: string, storage: Storage): LoginFlow | null {
   if (!requestID && !next) {
     const previous = loadFlow(storage);
     if (previous) {
-      const restarted = { ...previous, email: "", challenge: "", methodStep: undefined };
+      const restarted = { ...previous, email: "", challenge: "", mfaMethods: undefined, methodStep: undefined };
       saveFlow(restarted, storage);
       return restarted;
     }
@@ -78,6 +89,7 @@ export function loadFlow(storage: Storage): LoginFlow | null {
     const value = JSON.parse(storage.getItem(key) ?? "null") as LoginFlow | null;
     if (!value || typeof value.email !== "string" || typeof value.challenge !== "string" ||
         typeof value.requestID !== "string" || !["", "passkeys", "security", "profile", "login-history"].includes(value.next)) return null;
+    if (!parseLoginMfaMethods(value.mfaMethods)) return null;
     if (value.methodStep !== undefined && !isLoginMethodStep(value.methodStep)) return null;
     if (!value.next && !requestIDPattern.test(value.requestID)) return null;
     const nextSection = value.nextSection ?? "";

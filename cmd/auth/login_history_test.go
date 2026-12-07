@@ -225,21 +225,6 @@ func (r *historyTestRows) Next(dest []driver.Value) error {
 	return nil
 }
 
-func TestSecondFactorMethod(t *testing.T) {
-	for _, test := range []struct {
-		input loginInput
-		want  string
-	}{
-		{loginInput{Code: "123456"}, "email_code"},
-		{loginInput{TOTP: "123456"}, "totp"},
-		{loginInput{Recovery: "recovery"}, "recovery_code"},
-	} {
-		if got := secondFactorMethod(test.input); got != test.want {
-			t.Errorf("secondFactorMethod(%+v) = %q, want %q", test.input, got, test.want)
-		}
-	}
-}
-
 func TestLoginRequestEvidenceDirectSocketAndSanitization(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	r.RemoteAddr = "8.8.8.8:54321"

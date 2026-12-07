@@ -23,7 +23,7 @@ type passkeyUser struct {
 	credentials []webauthn.Credential
 }
 
-type passkeyQueryer interface {
+type rowQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
@@ -43,7 +43,7 @@ func (a *app) loadPasskeyUser(ctx context.Context, id uint64, backupEligible *bo
 	return loadPasskeyUser(ctx, a.db, id, backupEligible, false)
 }
 
-func loadPasskeyUser(ctx context.Context, db passkeyQueryer, id uint64, backupEligible *bool, lock bool) (*passkeyUser, error) {
+func loadPasskeyUser(ctx context.Context, db rowQueryer, id uint64, backupEligible *bool, lock bool) (*passkeyUser, error) {
 	u := &passkeyUser{id: id}
 	var name sql.NullString
 	userQuery := `SELECT email,display_name FROM users WHERE id=? AND is_deleted=0`

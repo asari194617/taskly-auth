@@ -10,16 +10,16 @@ import { apiBase } from "./config";
 import { decodeBase64url, encodeBase64url } from "./dom";
 import { LocaleRoot, tr, useLocale } from "./i18n";
 import { BusyLabel, LoadingStatus } from "./loading";
-import { clearFlow, isLoginMethodStep, loadFlow, normalizeLoginEmail, saveFlow, schoolEmailLocalPart, schoolEmailSuffix, securityDetailSection, securityDetailURL, securityLoginURL, startFlow, type LoginFlow, type LoginMethodStep, type SecurityDetailSection } from "./login-flow";
+import { clearFlow, isLoginMethodStep, loadFlow, normalizeLoginEmail, parseLoginMfaMethods, saveFlow, schoolEmailLocalPart, schoolEmailSuffix, securityDetailSection, securityDetailURL, securityLoginURL, startFlow, type LoginFactorMethod, type LoginFlow, type LoginMethodStep, type SecurityDetailSection } from "./login-flow";
 import type { StepUpMethod, StepUpStatus } from "./security-step-up";
 import { isIOSGoogleApp, passkeySupport, type PasskeySupport } from "./passkey-support";
 import { PasskeyBrowserHelp } from "./passkey-browser-help";
 import { reportAuthError } from "./telemetry";
 
 type Step = "email" | LoginMethodStep | "mfa";
-interface LoginPayload { mfa_required?: boolean; auth_challenge?: string }
+interface LoginPayload { mfa_required?: boolean; auth_challenge?: string; methods?: unknown; error?: string }
 interface PasskeyBeginPayload { request_id: string; options: { publicKey: PublicKeyCredentialRequestOptionsJSON } }
-type MfaMethod = "totp" | "code" | "email" | "recovery";
+type MfaMethod = LoginFactorMethod | "email";
 
 function mfaMethodLabel(method: MfaMethod): string {
   return method === "totp" ? tr("認証アプリ", "Authenticator app")
@@ -47,11 +47,15 @@ const step = document.body.dataset.step as Step;
 const securityMode = step === "mfa" && new URLSearchParams(location.search).get("purpose") === "security";
 const flow = securityMode ? null : step === "email" ? startFlow(location.search, sessionStorage) : loadFlow(sessionStorage);
 
+const mfaMethods = parseLoginMfaMethods(flow?.mfaMethods) ?? [];
+const defaultMfaMethod = mfaMethods.find((method) => method !== "recovery") ?? mfaMethods[0] ?? null;
+
 function LoginApp() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [factor, setFactor] = useState("");
-  const [method, setMethod] = useState<"totp" | "code" | "recovery">("totp");
+  const [method, setMethod] = useState<LoginFactorMethod | null>(step === "mfa" ? defaultMfaMethod : null);
+  const showMethodOptions = step === "mail-code" && method === null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyAction, setBusyAction] = useState<"submit" | "send-code" | "passkey" | null>(null);
@@ -77,6 +81,13 @@ function LoginApp() {
     location.assign(target);
   }
 
+  function selectMethod(next: LoginFactorMethod | null) {
+    setMethod(next);
+    setFactor("");
+    setError("");
+    setNotice("");
+  }
+
   async function signIn(fields: { password?: string; code?: string; totp?: string; recovery_code?: string }) {
     if (!flow) return;
     const challenge = step === "mfa" ? flow.challenge : "";
@@ -86,14 +97,20 @@ function LoginApp() {
     });
     const payload = await json<LoginPayload>(response).catch((): LoginPayload => ({}));
     if (response.status === 202 && payload.mfa_required && payload.auth_challenge) {
+      const methods = parseLoginMfaMethods(payload.methods);
+      if (!methods) throw new Error("Unexpected login MFA methods");
       flow.challenge = payload.auth_challenge;
+      flow.mfaMethods = methods;
       saveFlow(flow, sessionStorage);
       location.assign("/mfa");
       return;
     }
     if (!response.ok || response.status === 202) {
-      if (challenge) {
+      const restartRequired = challenge && (payload.error === "login_restart_required" ||
+        (response.status === 401 && payload.error !== "invalid_factor"));
+      if (restartRequired) {
         flow.challenge = "";
+        flow.mfaMethods = undefined;
         saveFlow(flow, sessionStorage);
         setRestart(true);
       }
@@ -101,9 +118,11 @@ function LoginApp() {
         setError(tr("試行回数の上限に達しました。時間をおいてからお試しください。", "Too many attempts. Wait a while and try again."));
       } else if (response.status >= 500) {
         setError(tr("現在ログインできません。しばらくしてからお試しください。", "Sign-in is temporarily unavailable. Try again later."));
+      } else if (restartRequired) {
+        setError(tr("認証の有効期限が切れたか、試行回数の上限に達しました。パスワードからやり直してください。", "Verification expired or reached its attempt limit. Start again with your password."));
       } else if (challenge) {
-        setError(tr("認証できませんでした。パスワードからやり直してください。", "Authentication failed. Please start again with your password."));
-      } else if (step === "mail-code") {
+        setError(tr("コードを確認できませんでした。入力内容を確認して、もう一度お試しください。", "Could not verify the code. Check it and try again."));
+      } else if (step === "mail-code" && method === "code") {
         setError(tr("メールコードでログインできませんでした。送信から10分以内の最新のコードをお試しください。", "Could not sign in with an email code. Try the latest code within 10 minutes of requesting it."));
       } else setError(tr("認証できませんでした。入力内容を確認してください。", "Authentication failed. Check your details and try again."));
       return;
@@ -138,12 +157,12 @@ function LoginApp() {
         }
         flow.email = normalizedEmail;
         flow.challenge = "";
+        flow.mfaMethods = undefined;
         flow.methodStep = methodStep;
         saveFlow(flow, sessionStorage);
         location.assign(`/${methodStep ?? "password"}`);
       } else if (step === "password") await signIn({ password });
-      else if (step === "mail-code") await signIn({ code: factor });
-      else await signIn({ [method === "recovery" ? "recovery_code" : method]: factor });
+      else if (method) await signIn({ [method === "recovery" ? "recovery_code" : method]: factor });
     } catch (cause) { reportAuthError("login.submit", cause); setError(tr("通信に失敗しました。", "The request failed. Please try again.")); }
     finally { setBusyAction(null); }
   }
@@ -206,28 +225,28 @@ function LoginApp() {
       afterLogin(flow);
     } catch (cause) {
       reportAuthError(stage, cause, cause instanceof Response ? { status: cause.status, endpoint: stage === "passkey.begin" ? "/auth/passkey/begin" : "/auth/passkey/finish" } : {});
-      setError(tr("パスキーで認証できませんでした。別の方法をお試しください。", "Could not sign in with your passkey. Please try another method."));
+      setError(tr("パスキーで認証できませんでした。もう一度試すか、設定済みの別の方法をお使いください。", "Could not sign in with your passkey. Try again or use another method you have set up."));
     }
     finally { setBusyAction(null); }
   }
 
-  const title = { email: tr("メールアドレスを入力", "Enter your email address"), password: tr("パスワードを入力", "Enter your password"), "mail-code": tr("メールコードを入力", "Enter your email code"), mfa: tr("2段階認証", "Two-factor authentication") }[step];
-  const progress = { email: tr("ログイン · 1 / 3", "Sign in · 1 / 3"), password: tr("ログイン · 2 / 3", "Sign in · 2 / 3"), "mail-code": tr("ログイン · メールコード", "Sign in · Email code"), mfa: tr("ログイン · 3 / 3", "Sign in · 3 / 3") }[step];
+  const title = {
+    email: tr("メールアドレスを入力", "Enter your email address"),
+    password: tr("パスワードを入力", "Enter your password"),
+    "mail-code": method ? mfaMethodLabel(method) : tr("ログイン方法を選択", "Choose how to sign in"),
+    mfa: tr("2段階認証", "Two-factor authentication"),
+  }[step];
   const displayedError = invalid ? (step === "email" ? tr("Taskly からログインを開始してください。", "Start signing in from Taskly.") : tr("ログインを最初からやり直してください。", "Please start signing in again.")) : error;
   useEffect(() => { document.title = `${title} | ${tr("Taskly 認証", "Taskly Authentication")}`; }, [title]);
   return <CharcoalProvider><main>
     <AuthHeader />
-    <p className="eyebrow">{progress}</p><h1>{title}</h1>
+    <h1>{title}</h1>
     {step === "email" && <p>{tr("学校のメールアドレスで続行します。", "Continue with your school email address.")}</p>}
-    {isLoginMethodStep(step) && <><p id="email-display" className="account-email">{flow?.email}</p><a className="back-link" href="/login">{tr("メールアドレスを変更", "Change email address")}</a></>}
-    {!invalid && step === "mail-code" && !flow?.methodStep && <p>{tr(
-      "メールコードだけでログインできるのは、パスワードを設定しておらず、メールコードが有効な場合です。パスワードを設定済みの方は、パスワード入力に戻り、次の画面でメールコードを選んでください。",
-      "You can sign in with an email code alone if email codes are enabled and you haven’t set a password. If you have a password, go back, enter it, then select Email code on the next screen.",
-    )}</p>}
-    {step === "mfa" && <p>{tr("設定済みの方法で本人確認を行います。", "Verify your identity using a method you have set up.")}</p>}
+    {!invalid && step !== "email" && <><p id="email-display" className="account-email">{flow?.email}</p><a className="back-link" href="/login">{tr("メールアドレスを変更", "Change email address")}</a></>}
+    {!invalid && showMethodOptions && <p>{tr("設定済みの方法を選んでください。", "Choose a method you have set up.")}</p>}
     <MfaFeedback error={displayedError} notice={notice} />
     {restart && <a id="restart" href="/password">{tr("パスワード入力に戻る", "Return to password entry")}</a>}
-    {!invalid && !restart && <form id="form" onSubmit={submit} aria-busy={busy}>
+    {!invalid && !restart && !showMethodOptions && <form id="form" onSubmit={submit} aria-busy={busy}>
       {step === "email" && <TextField
         id="email"
         name="email"
@@ -246,21 +265,34 @@ function LoginApp() {
         autoFocus
       />}
       {step === "password" && <TextField id="password" type="password" label={tr("パスワード", "Password")} showLabel required autoComplete="current-password" value={password} onChange={setPassword} autoFocus />}
-      {step === "mail-code" && <>
-        <Button id="send-code" type="button" fullWidth onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("メールコードを送信", "Send email code")}</BusyLabel></Button>
-        <TextField id="code" label={tr("メールに届いた6桁のコード", "Six-digit code from your email")} showLabel required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" value={factor} onChange={setFactor} />
+      {method && <>
+        {method === "code" && <Button id={step === "mfa" ? "mfa-send-code" : "send-code"} type="button" fullWidth onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("メールコードを送信", "Send email code")}</BusyLabel></Button>}
+        <MfaCodeField key={method} method={method} value={factor} onChange={setFactor} />
       </>}
-      {step === "mfa" && <><MfaMethodSelector method={method} methods={["totp", "code", "recovery"]} onChange={(value) => { setMethod(value as typeof method); setFactor(""); }} />
-        <MfaCodeField method={method} value={factor} onChange={setFactor} />
-        {method === "code" && <Button id="mfa-send-code" type="button" onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send-code"}>{tr("メールコードを送信", "Send email code")}</BusyLabel></Button>}</>}
       <div className="actions"><Button id="submit" type="submit" variant="Primary" fullWidth disabled={busy}><BusyLabel busy={busyAction === "submit"}>{step === "email" ? tr("次へ", "Next") : step === "mfa" ? tr("認証してログイン", "Verify and sign in") : tr("ログイン", "Sign in")}</BusyLabel></Button></div>
     </form>}
-    {!invalid && isLoginMethodStep(step) && <div className="alternative-actions">
-      <p>{tr("別の方法でログイン", "Sign in another way")}</p>
-      {step === "password" && !flow?.methodStep && <Button type="button" fullWidth onClick={() => location.assign("/mail-code")} disabled={busy}>{tr("メールコードを使う（パスワード未設定）", "Email code (no password set)")}</Button>}
+    {!invalid && (step === "password" || showMethodOptions) && <div className="alternative-actions">
+      {showMethodOptions && <>
+        <Button type="button" fullWidth onClick={() => { selectMethod("code"); void sendCode(); }} disabled={busy}>{tr("メールコードを送信", "Send email code")}</Button>
+        <Button type="button" fullWidth onClick={() => selectMethod("totp")} disabled={busy}>{tr("認証アプリを使う", "Use an authenticator app")}</Button>
+      </>}
+      {step === "password" && !flow?.methodStep && <Button type="button" fullWidth onClick={() => location.assign("/mail-code")} disabled={busy}>{tr("パスワードなしで続ける", "Continue without a password")}</Button>}
       <Button id="passkey" type="button" fullWidth onClick={() => void passkeyLogin()} disabled={busy || passkeyAvailability !== "available"} aria-describedby={showPasskeyBrowserHelp ? "passkey-browser-help" : passkeyAvailability === "unavailable" ? "passkey-unavailable" : undefined}><BusyLabel busy={busyAction === "passkey"}>{tr("パスキーを使う", "Use a passkey")}</BusyLabel></Button>
       {showPasskeyBrowserHelp && <PasskeyBrowserHelp />}
       {passkeyAvailability === "unavailable" && <p id="passkey-unavailable">{tr("このブラウザはパスキーに対応していません。別の方法でログインしてください。", "This browser does not support passkeys. Sign in using another method.")}</p>}
+      {showMethodOptions && <Button type="button" fullWidth onClick={() => selectMethod("recovery")} disabled={busy}>{tr("復旧コードを使う", "Use a recovery code")}</Button>}
+    </div>}
+    {!invalid && step === "mail-code" && method && <div className="alternative-actions">
+      <Button type="button" fullWidth onClick={() => selectMethod(null)} disabled={busy}>{tr("ログイン方法を選び直す", "Choose another sign-in method")}</Button>
+    </div>}
+    {!invalid && !restart && step === "mfa" && mfaMethods.length > 1 && <div className="alternative-actions">
+      {method === "recovery"
+        ? <Button type="button" fullWidth onClick={() => selectMethod(defaultMfaMethod)} disabled={busy}>{tr("通常の認証方法に戻る", "Return to your usual method")}</Button>
+        : mfaMethods.includes("recovery") && <Button type="button" fullWidth onClick={() => selectMethod("recovery")} disabled={busy}>{tr("復旧コードを使う", "Use a recovery code")}</Button>}
+      {mfaMethods.includes("totp") && mfaMethods.includes("code") && method !== "recovery" &&
+        <Button type="button" fullWidth onClick={() => selectMethod(method === "totp" ? "code" : "totp")} disabled={busy}>
+          {method === "totp" ? tr("メールコードを使う", "Use email code") : tr("認証アプリを使う", "Use an authenticator app")}
+        </Button>}
     </div>}
     {!invalid && !restart && (step === "mfa" || (step === "mail-code" && !flow?.methodStep)) && <p className="footer-note"><a href="/password">{tr("パスワード入力に戻る", "Return to password entry")}</a></p>}
     <AuthFooter />

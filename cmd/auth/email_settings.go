@@ -6,8 +6,8 @@ import (
 	"strconv"
 )
 
-func canDisableEmailCode(hash sql.NullString, passkeyCount int) bool {
-	return (hash.Valid && hash.String != "") || passkeyCount > 0
+func hasPrimaryLoginMethod(hash sql.NullString, passkeyCount int, totpEnabled bool) bool {
+	return (hash.Valid && hash.String != "") || passkeyCount > 0 || totpEnabled
 }
 
 func (a *app) emailCodeSettings(w http.ResponseWriter, r *http.Request) {
@@ -74,31 +74,23 @@ func (a *app) updateEmailCodeSettings(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if !*input.Enabled && !canDisableEmailCode(hash, 0) {
-		rows, err := tx.QueryContext(r.Context(), `SELECT id FROM passkeys WHERE user_id=? FOR UPDATE`, id)
+	if !*input.Enabled {
+		totpSecret, err := activeLoginTOTP(r.Context(), tx, id)
 		if err != nil {
 			a.emailSettingsStorageError(w)
 			return
 		}
-		count := 0
-		for rows.Next() {
-			var passkeyID uint64
-			if err := rows.Scan(&passkeyID); err != nil {
-				rows.Close()
+		if !hasPrimaryLoginMethod(hash, 0, totpSecret.Valid) {
+			var passkeyAvailable bool
+			err = tx.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM passkeys WHERE user_id=?)`, id).Scan(&passkeyAvailable)
+			if err != nil {
 				a.emailSettingsStorageError(w)
 				return
 			}
-			count++
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			a.emailSettingsStorageError(w)
-			return
-		}
-		if !canDisableEmailCode(hash, count) {
-			oauthError(w, 409, "last_login_method")
-			return
+			if !passkeyAvailable {
+				oauthError(w, 409, "last_login_method")
+				return
+			}
 		}
 	}
 	if _, err := tx.ExecContext(r.Context(), `UPDATE users SET email_code_allowed=?,auth_epoch=auth_epoch+1 WHERE id=?`, *input.Enabled, id); err != nil {
