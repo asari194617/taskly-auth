@@ -5,7 +5,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("../src/login-flow.ts", import.meta.url), "utf8");
 const compiled = stripTypeScriptTypes(source, { mode: "strip" });
-const { startFlow, loadFlow, saveFlow, clearFlow, normalizeLoginEmail, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+const { startFlow, loadFlow, saveFlow, clearFlow, normalizeLoginEmail, parseLoginMfaMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
 const storage = () => {
   const values = new Map();
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
@@ -59,4 +59,21 @@ test("security verification returns only to allowlisted settings sections", () =
   const invalid = { ...flow, nextSection: "https://example.com" };
   saveFlow(invalid, tab);
   assert.equal(loadFlow(tab), null);
+});
+
+test("password verification supplies only supported login methods", () => {
+  assert.deepEqual(parseLoginMfaMethods(["code"]), ["code"]);
+  assert.deepEqual(parseLoginMfaMethods(["totp", "recovery"]), ["totp", "recovery"]);
+  assert.deepEqual(parseLoginMfaMethods(undefined), ["totp", "code", "recovery"]);
+  for (const malformed of [[], ["passkey"], ["totp", "totp"], "code", null]) {
+    assert.equal(parseLoginMfaMethods(malformed), null);
+  }
+
+  const tab = storage();
+  const flow = startFlow(`?request_id=${requestID}`, tab);
+  flow.challenge = "challenge";
+  flow.mfaMethods = ["code"];
+  saveFlow(flow, tab);
+  assert.deepEqual(loadFlow(tab).mfaMethods, ["code"]);
+  assert.equal(startFlow("", tab).mfaMethods, undefined);
 });

@@ -79,10 +79,10 @@ func TestEmailCodeLoginRecordsCurrentEmailVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{db: db, uiURL: "http://localhost:3068", alerts: &alerter{}}
-	request := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	verify := func(id uint64, value, candidate string) bool {
 		t.Helper()
-		return a.verifySecondFactor(request, id, value, loginInput{Code: candidate}, true)
+		method, err := a.verifyLoginFactor(t.Context(), id, loginInput{Code: candidate}, &loginProof{email: value})
+		return method == "email_code" && err == nil
 	}
 	assertCodeState := func(wantConsumed bool, wantAttempts int) {
 		t.Helper()

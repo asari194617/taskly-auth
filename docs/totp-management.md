@@ -21,8 +21,8 @@ existing authenticator continues to produce valid codes.
   secret in one transaction, consumes the setup, and invalidates pending OAuth
   codes, OAuth tokens, and login challenges.
 - `POST /auth/totp/disable` requires a recent session and a valid code from the
-  active secret. It refuses to remove the last available login method and
-  invalidates pending OAuth codes, OAuth tokens, and login challenges.
+  active secret. The account must keep a password, a passkey, or email code
+  sign-in before disabling TOTP. The change invalidates pending OAuth codes, OAuth tokens, and login challenges.
 - All endpoints require the exact auth UI origin and `X-Auth-UI: 1`. Mutation
   endpoints use the shared request rate limit, and storage failures send a
   redacted Discord alert. Secrets and codes are never logged or included in
@@ -41,3 +41,5 @@ writes, reconciling the active/encrypted row back to the legacy database, and
 verifying a real code before enabling the old TOTP path again.
 
 ログイン、追加確認、有効化、無効化は同じ利用者と TOTP シークレットのコード消費記録を共有する。並行した要求でも同じコードは一度だけ受け付ける。追加確認でコードを使った直後に無効化する場合は次のタイムステップのコードを待つ。新しいシークレットの有効化コードも消費されるため、同じコードで直後にログインできない。
+
+有効な TOTP は、パスワード未設定時のログインと、設定済みの場合のパスワード認証後の確認に使える。TOTP が有効な間は、ログイン用メールコードの代わりに TOTP を使う。未使用の復旧コードも利用できる。詳細は [ログイン仕様](login-flow.md) を参照。

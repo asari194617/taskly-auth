@@ -70,8 +70,8 @@ func TestTOTPConsumedOnceAcrossLoginAndStepUpOnMySQL(t *testing.T) {
 		group.Add(1)
 		go func(i int) {
 			defer group.Done()
-			r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-			results[i] = a.verifySecondFactor(r, uint64(id), email, loginInput{TOTP: code}, false)
+			method, err := a.verifyLoginFactor(t.Context(), uint64(id), loginInput{TOTP: code}, &loginProof{email: email})
+			results[i] = method == "totp" && err == nil
 		}(i)
 	}
 	group.Wait()

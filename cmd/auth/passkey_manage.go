@@ -283,9 +283,16 @@ func (a *app) passkeyDelete(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 404, "not_found")
 		return
 	}
-	if count == 1 && (!hash.Valid || hash.String == "") && !emailAllowed {
-		oauthError(w, 409, "last_login_method")
-		return
+	if !emailAllowed && count == 1 && !hasPrimaryLoginMethod(hash, 0, false) {
+		totpSecret, err := activeLoginTOTP(r.Context(), tx, id)
+		if err != nil {
+			oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+			return
+		}
+		if !totpSecret.Valid {
+			oauthError(w, http.StatusConflict, "last_login_method")
+			return
+		}
 	}
 	_, err = tx.ExecContext(r.Context(), `DELETE FROM passkeys WHERE id=? AND user_id=?`, input.ID, id)
 	if err == nil {

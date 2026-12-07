@@ -52,13 +52,15 @@ func validTOTPCode(code string) bool {
 
 // Call while holding the user row lock. Login, step-up, activation and disable
 // all share this record, so two transactions cannot accept one time step.
+var errInvalidTOTP = errors.New("invalid or used TOTP code")
+
 func (a *app) consumeTOTPInTx(ctx context.Context, tx *sql.Tx, id uint64, encrypted, code string) error {
 	if !validTOTPCode(code) {
-		return errors.New("invalid TOTP code")
+		return errInvalidTOTP
 	}
 	secret, err := decryptTOTP(encrypted, osEnv("TOTP_ENC_KEY"))
 	if err != nil || !totp.Validate(code, secret) {
-		return errors.New("invalid TOTP code")
+		return errInvalidTOTP
 	}
 	currentHash := a.securityCodeDigest("totp", id, digest(secret), "", code)
 	legacyHash := a.securityCodeDigest("totp", id, "", "", code)
@@ -67,7 +69,7 @@ func (a *app) consumeTOTPInTx(ctx context.Context, tx *sql.Tx, id uint64, encryp
 		return err
 	}
 	if used != 0 {
-		return errors.New("TOTP code already used")
+		return errInvalidTOTP
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_security_totp_uses WHERE user_id=? AND expires_at<=UTC_TIMESTAMP()`, id); err != nil {
 		return err
@@ -215,6 +217,10 @@ func (a *app) totpActivate(w http.ResponseWriter, r *http.Request) {
 		a.totpStorageError(w)
 		return
 	}
+	if _, err := tx.ExecContext(r.Context(), `UPDATE auth_login_codes SET consumed_at=UTC_TIMESTAMP() WHERE user_id=? AND consumed_at IS NULL`, id); err != nil {
+		a.totpStorageError(w)
+		return
+	}
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM auth_totp_setups WHERE user_id=?`, id); err != nil || revokeOAuthCredentials(r.Context(), tx, id) != nil {
 		a.totpStorageError(w)
 		return
@@ -302,16 +308,12 @@ func (a *app) totpDisable(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusUnauthorized, "invalid_code")
 		return
 	}
-	var passkeys, recovery int
+	var passkeys int
 	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM passkeys WHERE user_id=?`, id).Scan(&passkeys); err != nil {
 		a.totpStorageError(w)
 		return
 	}
-	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM recovery_codes WHERE user_id=? AND is_used=0`, id).Scan(&recovery); err != nil {
-		a.totpStorageError(w)
-		return
-	}
-	if !hasPassword && !emailAllowed && passkeys == 0 && recovery == 0 {
+	if !hasPassword && !emailAllowed && passkeys == 0 {
 		oauthError(w, http.StatusConflict, "last_login_method")
 		return
 	}

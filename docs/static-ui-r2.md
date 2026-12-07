@@ -41,7 +41,7 @@ R2 では要求パスと同じオブジェクトキーを返せるよう、ビ�
 | --- | --- | --- |
 | `/login` | `login` | メールアドレス入力 |
 | `/password` | `password` | パスワード入力・別の認証方法の選択 |
-| `/mail-code` | `mail-code` | メールコード入力 |
+| `/mail-code` | `mail-code` | パスワードなしのログイン方法選択とコード入力 |
 | `/mfa` | `mfa` | パスワード後の2段階認証・認証設定の追加確認 |
 | `/profile` | `profile` | 表示名とメールアドレス |
 | `/security` | `security` | パスワード、メールコード、復旧コード、TOTP、パスキー管理（`?section=passkeys` を含む） |
