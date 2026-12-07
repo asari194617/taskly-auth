@@ -152,6 +152,7 @@ func main() {
 	api.HandleFunc("POST /oauth/introspect", a.introspect)
 	api.HandleFunc("POST /oauth/revoke", a.revoke)
 	api.HandleFunc("GET /oauth/userinfo", a.userinfo)
+	api.HandleFunc("POST /auth/login/step", a.loginStep)
 	api.HandleFunc("POST /auth/login", a.login)
 	api.HandleFunc("POST /auth/logout", a.logout)
 	api.HandleFunc("GET /auth/profile", a.profile)

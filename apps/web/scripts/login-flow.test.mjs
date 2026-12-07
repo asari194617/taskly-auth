@@ -27,11 +27,13 @@ test("OAuth context and email stay in tab storage across page navigation", () =>
   const flow = startFlow(`?request_id=${requestID}`, tab);
   assert.equal(flow.requestID, requestID);
   flow.email = "test@example.com";
+  flow.methodStep = "mail-code";
   flow.challenge = "challenge";
   saveFlow(flow, tab);
   assert.deepEqual(loadFlow(tab), flow);
   assert.equal(startFlow("", tab).email, "");
   assert.equal(loadFlow(tab).challenge, "");
+  assert.equal(loadFlow(tab).methodStep, undefined);
   clearFlow(tab);
   assert.equal(loadFlow(tab), null);
 });
