@@ -22,7 +22,7 @@ Taskly の独立した認証サービスです。認証 UI、認証 API、OAuth 
 
 ## 開発環境
 
-必要なものは Docker Compose、Go（バージョンは `go.mod`）、Node.js 26.13.1、npm、Python 3 です。以下はリポジトリのルートで実行します。
+必要なものは Docker Compose、Go（バージョンは `go.mod`）、Node.js 26.14.0、npm、Python 3 です。以下はリポジトリのルートで実行します。
 
 ### ローカル HTTPS
 
