@@ -75,7 +75,11 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 			a.alerts.send("Taskly auth random generation failed")
 			return
 		}
-		_, err = a.db.ExecContext(ctx, `INSERT INTO oauth_authorization_requests (id_hash,client_id,redirect_uri,state_value,code_challenge,scope_value,expires_at) VALUES (?,?,?,?,?,?,?)`, digest(requestID), q.Get("client_id"), q.Get("redirect_uri"), q.Get("state"), q.Get("code_challenge"), q.Get("scope"), time.Now().UTC().Add(10*time.Minute))
+		req := authorizationRequest{
+			clientID: q.Get("client_id"), redirectURI: q.Get("redirect_uri"), state: q.Get("state"),
+			challenge: q.Get("code_challenge"), scope: q.Get("scope"), expires: time.Now().UTC().Add(10 * time.Minute),
+		}
+		err = a.saveBrowserAuthorization(w, r, requestID, req)
 		if err != nil {
 			oauthError(w, 500, "server_error")
 			a.alerts.send("Taskly auth authorization request storage failed")
@@ -147,7 +151,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) authorizationRestart(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("restart") == "1" {
-		http.Redirect(w, r, a.uiURL+"/login?error=authorization_expired", http.StatusSeeOther)
+		a.redirectToLoginRecovery(w, r, r.URL.Query().Get("request_id"))
 		return
 	}
 	oauthError(w, http.StatusBadRequest, "invalid_request")

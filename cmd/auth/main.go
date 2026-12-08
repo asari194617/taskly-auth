@@ -21,7 +21,8 @@ type app struct {
 	clientID                string
 	clientSecret            string
 	redirectURI             string
-	publicClients           map[string]string
+	loginStartURI           string
+	publicClients           map[string]publicClientRegistration
 	mcp                     *mcpOAuthConfig
 	secure                  bool
 	ready                   bool
@@ -90,11 +91,15 @@ func main() {
 		clientID:                env("OAUTH_CLIENT_ID", "taskly-web"),
 		clientSecret:            os.Getenv("OAUTH_CLIENT_SECRET"),
 		redirectURI:             os.Getenv("OAUTH_REDIRECT_URI"),
+		loginStartURI:           os.Getenv("OAUTH_LOGIN_START_URI"),
 		alerts:                  alerts,
 		internalToken:           os.Getenv("AUTH_INTERNAL_TOKEN"),
 		securityStepUpRequired:  stepUpSetting == "1",
 		historyTrustedProxyPeer: historyTrustedProxyPeer,
 		geoDB:                   geoDB,
+	}
+	if a.loginStartURI != "" && !validLoginStartURI(a.loginStartURI) {
+		log.Fatal("OAUTH_LOGIN_START_URI must be an absolute HTTPS URL")
 	}
 	a.publicClients, err = parsePublicClients(os.Getenv("OAUTH_PUBLIC_CLIENTS_JSON"), a.clientID)
 	if err != nil {
@@ -105,7 +110,7 @@ func main() {
 	if err != nil {
 		log.Fatal("MCP OAuth configuration invalid")
 	}
-	if a.mcp != nil && (a.clientID == mcpPublicClientID || a.clientID == mcpBackendClientID || a.publicClients[mcpPublicClientID] != "" || a.publicClients[mcpBackendClientID] != "") {
+	if a.mcp != nil && (a.clientID == mcpPublicClientID || a.clientID == mcpBackendClientID || a.publicClients[mcpPublicClientID].ClientID != "" || a.publicClients[mcpBackendClientID].ClientID != "") {
 		log.Fatal("MCP OAuth client IDs must have dedicated policies")
 	}
 	a.secure = strings.HasPrefix(a.issuer, "https://")
@@ -146,6 +151,7 @@ func main() {
 	api.HandleFunc("GET /healthz", a.health)
 	api.HandleFunc("GET /.well-known/oauth-authorization-server", a.metadata)
 	api.HandleFunc("GET /oauth/authorize", a.authorize)
+	api.HandleFunc("GET /oauth/restart", a.restartLogin)
 	api.HandleFunc("GET /oauth/consent", a.consent)
 	api.HandleFunc("POST /oauth/consent", a.approveConsent)
 	api.HandleFunc("POST /oauth/token", a.token)
@@ -153,6 +159,7 @@ func main() {
 	api.HandleFunc("POST /oauth/revoke", a.revoke)
 	api.HandleFunc("GET /oauth/userinfo", a.userinfo)
 	api.HandleFunc("POST /auth/login/step", a.loginStep)
+	api.HandleFunc("GET /auth/login/restart", a.loginRestartStatus)
 	api.HandleFunc("POST /auth/login", a.login)
 	api.HandleFunc("POST /auth/logout", a.logout)
 	api.HandleFunc("GET /auth/profile", a.profile)

@@ -9,12 +9,13 @@ import (
 )
 
 type publicClientRegistration struct {
-	ClientID    string `json:"client_id"`
-	RedirectURI string `json:"redirect_uri"`
+	ClientID      string `json:"client_id"`
+	RedirectURI   string `json:"redirect_uri"`
+	LoginStartURI string `json:"login_start_uri,omitempty"`
 }
 
-func parsePublicClients(raw, confidentialID string) (map[string]string, error) {
-	clients := map[string]string{}
+func parsePublicClients(raw, confidentialID string) (map[string]publicClientRegistration, error) {
+	clients := map[string]publicClientRegistration{}
 	if strings.TrimSpace(raw) == "" {
 		return clients, nil
 	}
@@ -30,9 +31,25 @@ func parsePublicClients(raw, confidentialID string) (map[string]string, error) {
 		if _, exists := clients[id]; exists || !validPublicRedirect(redirect) {
 			return nil, fmt.Errorf("invalid or duplicate public client redirect")
 		}
-		clients[id] = redirect
+		if registration.LoginStartURI != "" && !validLoginStartURI(registration.LoginStartURI) {
+			return nil, fmt.Errorf("invalid public client login start URI")
+		}
+		clients[id] = registration
 	}
 	return clients, nil
+}
+
+func validLoginStartURI(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && len(raw) <= 2048 && u.Scheme == "https" && u.Hostname() != "" &&
+		u.User == nil && !strings.ContainsAny(raw, " \\#")
+}
+
+func (a *app) registeredLoginStartURI(clientID string) string {
+	if clientID == a.clientID {
+		return a.loginStartURI
+	}
+	return a.publicClients[clientID].LoginStartURI
 }
 
 func validPublicRedirect(raw string) bool {
@@ -61,10 +78,11 @@ func (a *app) registeredRedirect(clientID, redirect string) bool {
 	if clientID == a.clientID {
 		return redirect == a.redirectURI
 	}
-	registered, ok := a.publicClients[clientID]
+	registration, ok := a.publicClients[clientID]
 	if !ok {
 		return false
 	}
+	registered := registration.RedirectURI
 	if redirect == registered {
 		return true
 	}

@@ -120,6 +120,21 @@ export function loadFlow(storage: Storage): LoginFlow | null {
   }
 }
 
+export function loginPageContext(entry: boolean, search: string, historyRequestID: unknown, storage: Storage) {
+  const queryID = new URLSearchParams(search).get("request_id");
+  const candidate = queryID ?? historyRequestID;
+  const pageRequestID = typeof candidate === "string" && requestIDPattern.test(candidate) ? candidate : "";
+  // Returning to a page without its original flow must not adopt another flow in this tab.
+  if (pageRequestID && queryID === null && !isCurrentOAuthRequest(pageRequestID, storage)) {
+    return { flow: null, requestID: pageRequestID };
+  }
+  const flow = entry ? startFlow(search, storage) : loadFlow(storage);
+  if (pageRequestID && flow?.requestID !== pageRequestID) {
+    return { flow: null, requestID: pageRequestID };
+  }
+  return { flow, requestID: pageRequestID || flow?.requestID || "" };
+}
+
 export function saveFlow(flow: LoginFlow, storage: Storage): void {
   storage.setItem(key, JSON.stringify(flow));
 }

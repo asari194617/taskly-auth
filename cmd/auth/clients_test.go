@@ -8,11 +8,16 @@ import (
 )
 
 func TestPublicClientRegistrationAndLoopbackRedirect(t *testing.T) {
-	clients, err := parsePublicClients(`[{"client_id":"taskly-dev","redirect_uri":"http://127.0.0.1/callback"},{"client_id":"taskly-mobile","redirect_uri":"com.example.taskly:/callback"}]`, "taskly-web")
+	clients, err := parsePublicClients(`[{"client_id":"taskly-dev","redirect_uri":"http://127.0.0.1/callback"},{"client_id":"taskly-mobile","redirect_uri":"com.example.taskly:/callback","login_start_uri":"https://example.test/start?restart=1"}]`, "taskly-web")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{clientID: "taskly-web", redirectURI: "https://api.example.test/auth/oauth/callback", publicClients: clients}
+	a := &app{clientID: "taskly-web", redirectURI: "https://api.example.test/auth/oauth/callback", loginStartURI: "https://taskly.example.test/login", publicClients: clients}
+	if a.registeredLoginStartURI("taskly-web") != "https://taskly.example.test/login" ||
+		a.registeredLoginStartURI("taskly-mobile") != "https://example.test/start?restart=1" ||
+		a.registeredLoginStartURI("taskly-dev") != "" || a.registeredLoginStartURI("unknown") != "" {
+		t.Fatal("unexpected login start URL registration")
+	}
 	for _, test := range []struct {
 		clientID string
 		uri      string
@@ -41,6 +46,10 @@ func TestInvalidPublicRegistration(t *testing.T) {
 		`[{"client_id":"x","redirect_uri":"https://example.test/callback#fragment"}]`,
 		`[{"client_id":"x","redirect_uri":"https://example.test/callback"},{"client_id":"x","redirect_uri":"https://other.test/callback"}]`,
 		`[{"client_id":"x","redirect_uri":"taskly:/callback"}]`,
+		`[{"client_id":"x","redirect_uri":"https://example.test/callback","login_start_uri":"//example.test/start"}]`,
+		`[{"client_id":"x","redirect_uri":"https://example.test/callback","login_start_uri":"http://example.test/start"}]`,
+		`[{"client_id":"x","redirect_uri":"https://example.test/callback","login_start_uri":"https://user@example.test/start"}]`,
+		`[{"client_id":"x","redirect_uri":"https://example.test/callback","login_start_uri":"https://example.test/start#fragment"}]`,
 	} {
 		if _, err := parsePublicClients(raw, "taskly-web"); err == nil {
 			t.Errorf("accepted unsafe registration: %s", raw)
@@ -49,7 +58,7 @@ func TestInvalidPublicRegistration(t *testing.T) {
 }
 
 func TestPublicClientTokenAuthentication(t *testing.T) {
-	a := &app{clientID: "taskly-web", clientSecret: "web-secret", publicClients: map[string]string{"taskly-dev": "http://127.0.0.1/callback"}}
+	a := &app{clientID: "taskly-web", clientSecret: "web-secret", publicClients: map[string]publicClientRegistration{"taskly-dev": {RedirectURI: "http://127.0.0.1/callback"}}}
 	for _, test := range []struct {
 		name, auth, form string
 		wantStatus       int
