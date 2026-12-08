@@ -39,7 +39,12 @@ type loginProof struct {
 }
 
 func (a *app) requireUI(w http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get("Origin") != a.uiURL || r.Header.Get("X-Auth-UI") != "1" {
+	origin := r.Header.Get("Origin")
+	// Browsers omit Origin for same-origin GET fetches. Sec-Fetch-Site
+	// still identifies the UI when the API and UI share the same origin.
+	sameOriginRead := r.Method == http.MethodGet && origin == "" &&
+		a.issuer == a.uiURL && r.Header.Get("Sec-Fetch-Site") == "same-origin"
+	if (origin != a.uiURL && !sameOriginRead) || r.Header.Get("X-Auth-UI") != "1" {
 		oauthError(w, 403, "invalid_origin")
 		return false
 	}

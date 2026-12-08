@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
+    target-branch: dev
     schedule:
       interval: "daily"
       time: "09:00"
@@ -14,6 +15,7 @@ updates:
           - "patch"
   - package-ecosystem: "npm"
     directory: "/apps/web"
+    target-branch: dev
     schedule:
       interval: "daily"
       time: "09:00"
@@ -28,12 +30,14 @@ updates:
     directories:
       - "/"
       - "/apps/web"
+    target-branch: dev
     schedule:
       interval: "daily"
       time: "09:00"
       timezone: "Asia/Tokyo"
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: dev
     schedule:
       interval: "daily"
       time: "09:00"

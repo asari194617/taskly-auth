@@ -1,0 +1,45 @@
+# 認証 QA
+
+[QA テストクライアント](https://taskly-auth-qa.iy0306.com/) で「ログインを開始」を選び、`qa-login@nagaoka-ct.ac.jp` を入力する。[メールキャッチャー](https://taskly-auth-qa-mail.iy0306.com/) で最新のメールコードを確認して入力する。「ログイン完了」画面は、クライアントが state と発行元を照合し、PKCE 付きの認可コード交換と UserInfo の取得に成功した場合に表示される。
+
+ログイン完了後にブラウザーの履歴から使い終わった認証画面に戻り、「元のサービスでログインをやり直す」から新しいリクエストを開始できる。パスキーなどを試す場合は、完了画面からアカウント設定を開く。共有アカウントでログイン方法を変更すると、ほかの検証にも影響する。
+
+両方のサイトに Cloudflare Access がかかる。QA の MySQL と Mailpit は専用ボリュームを使用し、Auth が送信するメールは Mailpit 内に留まる。メールの保存上限は 24 時間、100 件。Taskly や企業ガイダンスへの連携は使わない。`qa-smoke@nagaoka-ct.ac.jp` は自動検証専用。
+
+## ブランチとリリース
+
+- 通常の変更は `dev` から作業ブランチを切り、PR で `dev` に取り込む。Dependabot も `dev` を使用する。
+- `dev` の push で `build` が成功すると、QA VM がそのコミットを取り込む。配備後に QA で確認してから、`dev → main` の PR を作り、既存の線形履歴に合わせて Squash merge する。
+- 緊急修正は `main` から `hotfix/<内容>` を切り、同じリポジトリ内から `main` への PR を作る。通常の承認と CI を通した後、修正を作業ブランチ経由で `dev` にも取り込む。
+- `dev` と `main` は PR と `auth-branch-source` を必須とする。保護対象ブランチのワークフローも、PR の最新コミットとテスト用マージコミットに `auth-branch-flow/dev` または `auth-branch-flow/main` の判定を記録する。
+
+`main` に新しいコミットが入ったら、`dev` を更新する。次の手順で `main` の履歴を同期し、次の昇格 PR が最新の `main` を元に検証できるようにする。
+
+```sh
+git fetch origin main dev
+git switch -c "sync/main-$(git rev-parse --short origin/main)" origin/dev
+git merge --no-edit origin/main
+git push -u origin HEAD
+gh pr create --base dev
+```
+
+同期 PR は **Create a merge commit** でマージし、`main` のコミットを履歴に残す。
+
+## QA VM
+
+`nishikawa-sv-vm-taskly` に Docker と Compose v2 を用意する。`deploy/qa/qa.env.example` を `/etc/taskly-auth-qa/qa.env` にコピーし、5 件の秘密値それぞれに独立した `openssl rand -hex 32` の出力を入れる。所有者は root、権限は 0600 にする。
+
+```sh
+sudo install -m 0755 deploy/qa/deploy.sh /usr/local/sbin/taskly-auth-qa-deploy
+sudo install -m 0644 deploy/qa/taskly-auth-qa.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now taskly-auth-qa.timer
+sudo systemctl start --no-block taskly-auth-qa.service
+sudo journalctl -u taskly-auth-qa.service -n 80 --no-pager
+```
+
+タイマーは約 2 分おきに `dev` を確認する。該当 SHA の push ビルドが成功したら API と静的 UI を同じ SHA からビルドし、OAuth と Mailpit のスモークが通過した SHA を `/srv/taskly-auth-qa/current` に記録する。起動や検証に失敗した場合は直前のサービスに戻す。QA の DB とメールのボリュームは維持する。DB を変更するリリースを戻す場合は、新しいスキーマで直前の API が起動できることを確認する。
+
+Cloudflare Tunnel の ingress は認証 QA を `http://127.0.0.1:13667`、メールキャッチャーを `http://127.0.0.1:13668` に接続する。開放先はこの 2 ホスト名に限定し、Cloudflare Access の許可ユーザーを管理する。
+
+CI は隔離した Compose 環境でメールコード発行・受信、認可コード交換、UserInfo、コールバック再利用の拒否、元のクライアントからの再開を検証する。QA VM で同じ検証を行うには、`sudo python3 /srv/taskly-auth-qa/current/deploy/qa/smoke.py` を実行する。

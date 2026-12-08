@@ -175,3 +175,7 @@ native アプリの実装はこのリポジトリにありません。本番ク�
 | 認証設定 | [追加確認](docs/security-step-up.md)、[パスワード](docs/password-management.md)、[メールコード](docs/email-code-settings.md)、[パスキー](docs/passkey-management.md)、[TOTP](docs/totp-management.md)、[復旧コード](docs/recovery-code-management.md) |
 | 外部連携 | [ChatGPT 企業ガイダンスの resource・scope・同意・token exchange](docs/guidance-mcp-oauth.md) |
 | メール・履歴 | [認証メール](docs/email-compose.md)、[ログイン履歴・CSV・IP と位置の信頼境界](docs/login-history.md) |
+
+## QA 環境
+
+[認証 QA の運用手順](docs/qa.md) にログインの検証方法、ブランチ運用、配備手順を記載しています。

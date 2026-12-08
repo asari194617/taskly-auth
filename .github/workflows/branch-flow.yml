@@ -1,0 +1,88 @@
+name: Auth branch flow
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  pull_request_target:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: [dev, main]
+
+permissions: {}
+
+jobs:
+  auth-branch-source:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate this pull request's source
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          case "$BASE_REF" in
+            main)
+              if [[ "$HEAD_REPO" == "$BASE_REPO" && ( "$HEAD_REF" == dev || "$HEAD_REF" =~ ^hotfix/[A-Za-z0-9][A-Za-z0-9._/-]*$ ) ]]; then
+                exit 0
+              fi
+              echo "Open a PR to main from this repository's dev or hotfix/* branch." >&2
+              ;;
+            dev)
+              if [[ "$HEAD_REPO" != "$BASE_REPO" || ( "$HEAD_REF" != main && "$HEAD_REF" != dev ) ]]; then
+                exit 0
+              fi
+              echo "Open a PR to dev from a work branch." >&2
+              ;;
+          esac
+          exit 1
+
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # Run from the trusted base branch. Never check out or execute PR code.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const branch = context.payload.pull_request?.base.ref ?? context.ref.slice('refs/heads/'.length);
+            const prs = context.payload.pull_request
+              ? [context.payload.pull_request]
+              : await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', base: branch, per_page: 100});
+            for (const {number} of prs) {
+              let pr;
+              for (let attempt = 0; attempt < 15; attempt++) {
+                ({data: pr} = await github.rest.pulls.get({owner, repo, pull_number: number}));
+                if (pr.state !== 'open' || pr.base.ref !== branch || pr.mergeable !== null) break;
+                await new Promise(resolve => setTimeout(resolve, 2000));
+              }
+              // Conflicted PRs cannot merge. A later synchronize or base push checks the new candidate.
+              if (pr.state !== 'open' || pr.base.ref !== branch || pr.mergeable === false) continue;
+              if (!pr.mergeable || !pr.merge_commit_sha) throw new Error(`No test merge commit for PR #${number}`);
+
+              const sameRepo = pr.head.repo?.id === pr.base.repo.id;
+              const source = pr.head.ref;
+              const allowed = branch === 'main'
+                ? sameRepo && (source === 'dev' || /^hotfix\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(source))
+                : branch === 'dev' && !(sameRepo && (source === 'main' || source === 'dev'));
+              const rule = branch === 'main'
+                ? 'Open from this repository’s dev or hotfix/* branch'
+                : 'Open from a work branch';
+              // GitHub can regenerate the test merge commit without changing the PR head.
+              for (const sha of new Set([pr.head.sha, pr.merge_commit_sha])) {
+                await github.rest.repos.createCommitStatus({
+                  owner, repo, sha, context: `auth-branch-flow/${branch}`,
+                  state: allowed ? 'success' : 'failure', description: rule,
+                  target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+                });
+              }
+            }
