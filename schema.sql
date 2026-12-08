@@ -108,6 +108,14 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_requests (
   INDEX idx_oauth_authorization_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS oauth_login_restarts (
+  id_hash CHAR(64) PRIMARY KEY,
+  client_id VARCHAR(128) NOT NULL,
+  browser_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  INDEX idx_oauth_login_restart_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS oauth_codes (
   code_hash CHAR(64) PRIMARY KEY,
   user_id BIGINT UNSIGNED NOT NULL,

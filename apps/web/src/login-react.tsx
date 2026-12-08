@@ -6,11 +6,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AuthHeader } from "./auth-header";
 import { AuthFooter } from "./auth-footer";
 import { request, json } from "./api";
-import { apiBase, guidanceURL, tasklyLoginURL } from "./config";
+import { apiBase } from "./config";
 import { decodeBase64url, encodeBase64url } from "./dom";
 import { LocaleRoot, tr, useLocale } from "./i18n";
 import { BusyLabel, LoadingStatus } from "./loading";
-import { finishFlow, isCurrentOAuthRequest, isLoginMethodStep, loadFlow, normalizeLoginEmail, parseLoginMethods, parseLoginMfaMethods, saveFlow, schoolEmailLocalPart, schoolEmailSuffix, securityDetailSection, securityDetailURL, securityLoginURL, startFlow, type LoginFactorMethod, type LoginFlow, type LoginMethod, type LoginMethodStep, type MailCodeDelivery, type SecurityDetailSection } from "./login-flow";
+import { finishFlow, isCurrentOAuthRequest, isLoginMethodStep, loginPageContext, normalizeLoginEmail, parseLoginMethods, parseLoginMfaMethods, saveFlow, schoolEmailLocalPart, schoolEmailSuffix, securityDetailSection, securityDetailURL, securityLoginURL, type LoginFactorMethod, type LoginFlow, type LoginMethod, type LoginMethodStep, type MailCodeDelivery, type SecurityDetailSection } from "./login-flow";
 import type { StepUpMethod, StepUpStatus } from "./security-step-up";
 import { isIOSGoogleApp, passkeySupport, type PasskeySupport } from "./passkey-support";
 import { PasskeyBrowserHelp } from "./passkey-browser-help";
@@ -45,7 +45,11 @@ function MfaFeedback({ error, notice }: { error: string; notice: string }) {
 
 const step = document.body.dataset.step as Step;
 const securityMode = step === "mfa" && new URLSearchParams(location.search).get("purpose") === "security";
-const flow = securityMode ? null : step === "email" ? startFlow(location.search, sessionStorage) : loadFlow(sessionStorage);
+const { flow, requestID: recoveryRequestID } = securityMode ? { flow: null, requestID: "" }
+  : loginPageContext(step === "email", location.search, history.state?.oauthRequestID, sessionStorage);
+if (recoveryRequestID && history.state?.oauthRequestID !== recoveryRequestID) {
+  history.replaceState({ ...history.state, oauthRequestID: recoveryRequestID }, "");
+}
 
 const mfaMethods = parseLoginMfaMethods(flow?.mfaMethods) ?? [];
 const defaultMfaMethod = mfaMethods.find((method) => method !== "recovery") ?? mfaMethods[0] ?? null;
@@ -64,6 +68,29 @@ async function requestMailCode(email: string): Promise<MailCodeDelivery> {
   }
 }
 
+function LoginRestart({ title, requestID }: { title: string; requestID: string }) {
+  const [canRestart, setCanRestart] = useState(false);
+  const query = new URLSearchParams({ request_id: requestID }).toString();
+
+  useEffect(() => {
+    if (!requestID) return;
+    let disposed = false;
+    void request(`/auth/login/restart?${query}`).then(
+      (response) => { if (!disposed) setCanRestart(response.status === 204); },
+      () => { if (!disposed) setCanRestart(false); },
+    );
+    return () => { disposed = true; };
+  }, [requestID, query]);
+
+  return <CharcoalProvider><main>
+    <AuthHeader />
+    <h1 id="login-restart-title" tabIndex={-1}>{title}</h1>
+    {canRestart ? <div className="login-restart-actions">
+      <a href={`${apiBase}/oauth/restart?${query}`} referrerPolicy="no-referrer">{tr("元のサービスでログインをやり直す", "Restart sign-in from the original service")}</a>
+    </div> : <p role="status">{tr("元のサービスに戻って、ログインを最初からやり直してください。", "Go back to the service you were using and start signing in again.")}</p>}
+    <AuthFooter />
+  </main></CharcoalProvider>;
+}
 
 function LoginApp() {
   const [email, setEmail] = useState("");
@@ -295,7 +322,7 @@ function LoginApp() {
     finally { setBusyAction(null); }
   }
 
-  const title = invalid ? tr("ログインをやり直してください", "Start signing in again") : {
+  const title = invalid ? tr("ログインを完了できませんでした", "Could not complete sign-in") : {
     email: tr("メールアドレスを入力", "Enter your email address"),
     password: tr("パスワードを入力", "Enter your password"),
     "mail-code": method === "passkey" ? tr("パスキー", "Passkey") : method ? mfaMethodLabel(method) : tr("ログイン方法を選択", "Choose how to sign in"),
@@ -308,16 +335,7 @@ function LoginApp() {
   useEffect(() => {
     if (invalid) document.getElementById("login-restart-title")?.focus();
   }, [invalid]);
-  if (invalid) return <CharcoalProvider><main>
-    <AuthHeader />
-    <h1 id="login-restart-title" tabIndex={-1}>{title}</h1>
-    <p>{tr("利用するサービスを選んでください。", "Choose the service you want to use.")}</p>
-    <div className="login-restart-actions">
-      <a href={tasklyLoginURL}>{tr("Taskly でログイン", "Sign in to Taskly")}</a>
-      <a href={guidanceURL}>{tr("企業ガイダンスを開く", "Open the company guidance site")}</a>
-    </div>
-    <AuthFooter />
-  </main></CharcoalProvider>;
+  if (invalid) return <LoginRestart title={title} requestID={recoveryRequestID} />;
   return <CharcoalProvider><main>
     <AuthHeader />
     <h1>{title}</h1>

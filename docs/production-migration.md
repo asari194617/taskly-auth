@@ -45,7 +45,7 @@ API は `issuer` が `https://taskly-auth-api.iy0306.com` の JSON、UI は認�
 
 ステージング検証後は `AUTH_MIGRATION_READY=0` の公開用 Compose を使い、API のみを `127.0.0.1:3070` で Nginx に接続します。公開 `/healthz` と OAuth メタデータが 200 を返し、正しい issuer、authorization endpoint、token endpoint と PKCE S256 が宣言されていることを確認します。`/oauth/authorize` と `/auth/login` は 503、`/internal` と `/internal/*` は 404 を確認します。コンテナは read-only、全 capability drop、no-new-privileges で動かします。
 
-本番 OAuth 設定値は `AUTH_ISSUER=https://taskly-auth-api.iy0306.com`、`AUTH_UI_URL=https://auth.taskly.iy0306.com`、`OAUTH_REDIRECT_URI=https://api.taskly.iy0306.com/auth/oauth/callback`、Taskly 側の `WEB_PUBLIC_URL=https://taskly.iy0306.com` です。WebAuthn は `WEBAUTHN_RP_ID=taskly.iy0306.com` を維持し、検証 origin に `AUTH_UI_URL` の値を正確に使用します。Taskly 側の本番環境設定は現行のリポジトリ直下 `.env.production` を暗号化してデプロイする方式であり、`apps/server/.env.production` ではありません。
+本番 OAuth 設定値は `AUTH_ISSUER=https://taskly-auth-api.iy0306.com`、`AUTH_UI_URL=https://auth.taskly.iy0306.com`、`OAUTH_REDIRECT_URI=https://api.taskly.iy0306.com/auth/oauth/callback`、`OAUTH_LOGIN_START_URI=https://taskly.iy0306.com/login`、Taskly 側の `WEB_PUBLIC_URL=https://taskly.iy0306.com` です。WebAuthn は `WEBAUTHN_RP_ID=taskly.iy0306.com` を維持し、検証 origin に `AUTH_UI_URL` の値を正確に使用します。Taskly 側の本番環境設定は現行のリポジトリ直下 `.env.production` を暗号化してデプロイする方式であり、`apps/server/.env.production` ではありません。
 
 ## 公開前のホスト内検証
 

@@ -76,6 +76,9 @@ func newMCPMySQLFixture(t *testing.T) *mcpMySQLFixture {
 			if _, err := db.Exec(`DELETE FROM oauth_authorization_requests WHERE id_hash=?`, digest(request)); err != nil {
 				t.Error(err)
 			}
+			if _, err := db.Exec(`DELETE FROM oauth_login_restarts WHERE id_hash=?`, digest(request)); err != nil {
+				t.Error(err)
+			}
 		}
 		for _, id := range f.users {
 			for _, table := range []string{"oauth_codes", "oauth_access_tokens", "oauth_refresh_tokens", "auth_sessions", "blocks"} {

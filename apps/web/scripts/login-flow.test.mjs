@@ -5,7 +5,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("../src/login-flow.ts", import.meta.url), "utf8");
 const compiled = stripTypeScriptTypes(source, { mode: "strip" });
-const { startFlow, loadFlow, saveFlow, finishFlow, isCurrentOAuthRequest, normalizeLoginEmail, parseLoginMfaMethods, parseLoginMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+const { startFlow, loadFlow, saveFlow, finishFlow, isCurrentOAuthRequest, loginPageContext, normalizeLoginEmail, parseLoginMfaMethods, parseLoginMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
 const storage = () => {
   const values = new Map();
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
@@ -61,6 +61,21 @@ test("an unavailable authorization request opens recovery without restarting a s
   const flow = startFlow(`?request_id=${requestID}`, tab);
   assert.equal(startFlow("?error=authorization_expired", tab), null);
   assert.deepEqual(loadFlow(tab), flow);
+});
+
+test("a restored login step keeps its own request identifier for recovery", () => {
+  const tab = storage();
+  const old = startFlow(`?request_id=${requestID}`, tab);
+  assert.deepEqual(loginPageContext(false, "", undefined, tab), { flow: old, requestID });
+  finishFlow(old, tab);
+
+  const freshID = "b".repeat(43);
+  const fresh = startFlow(`?request_id=${freshID}`, tab);
+  assert.deepEqual(loginPageContext(false, "", requestID, tab), { flow: null, requestID });
+  assert.deepEqual(loginPageContext(true, "", requestID, tab), { flow: null, requestID });
+  assert.deepEqual(loginPageContext(true, `?error=authorization_expired&request_id=${requestID}`, null, tab), { flow: null, requestID });
+  assert.deepEqual(loginPageContext(true, "?error=authorization_expired", null, tab), { flow: null, requestID: "" });
+  assert.deepEqual(loginPageContext(false, "", freshID, tab), { flow: fresh, requestID: freshID });
 });
 
 test("invalid OAuth request and unknown management target are rejected", () => {
