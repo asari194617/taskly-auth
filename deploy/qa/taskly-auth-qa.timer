@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll for a tested taskly-auth dev release
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=2min
+Unit=taskly-auth-qa.service
+
+[Install]
+WantedBy=timers.target
