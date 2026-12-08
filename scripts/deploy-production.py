@@ -164,7 +164,7 @@ def rollout(revision, archive):
         return
 
     previous_id = read_command(["docker", "image", "inspect", "--format", "{{.Id}}", image])
-    subprocess.run(["docker", "image", "load", "--input", archive], check=True)
+    subprocess.run(["docker", "image", "load", "--input", str(archive)], check=True)
     if read_command(["docker", "image", "inspect", "--format", "{{.Id}}", image]) != previous_id:
         raise ReleaseError("The rollback image changed during import")
     platform = read_command(["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", f"{IMAGE}:{revision}"])

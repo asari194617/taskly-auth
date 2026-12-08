@@ -59,7 +59,7 @@ class RolloutTests(unittest.TestCase):
         self.addCleanup(contexts.close)
         contexts.enter_context(patch.object(deploy, "runtime", return_value=(CURRENT, "healthy", True)))
         contexts.enter_context(patch.object(deploy, "read_command", side_effect=["old-id", "old-id", "linux/amd64"]))
-        contexts.enter_context(patch.object(subprocess, "run"))
+        self.docker = contexts.enter_context(patch.object(subprocess, "run"))
         contexts.enter_context(patch.object(deploy, "pinned_revision", return_value=PREVIOUS))
         self.activate = contexts.enter_context(patch.object(deploy, "compose_up"))
         self.verify = contexts.enter_context(patch.object(deploy, "verify_with_retry"))
@@ -70,7 +70,8 @@ class RolloutTests(unittest.TestCase):
         sequence = []
         self.verify.side_effect = lambda *args: sequence.append("verify")
         self.change_pin.side_effect = lambda *args: sequence.append("pin")
-        deploy.rollout(TARGET, "auth.tar")
+        deploy.rollout(TARGET, Path("auth.tar"))
+        self.docker.assert_called_once_with(["docker", "image", "load", "--input", "auth.tar"], check=True)
         self.activate.assert_called_once_with(TARGET)
         self.assertEqual(sequence, ["verify", "pin"])
 
