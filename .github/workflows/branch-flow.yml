@@ -1,21 +1,53 @@
 name: Auth branch flow
 
 on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   pull_request_target:
     branches: [dev, main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
   push:
     branches: [dev, main]
 
-permissions:
-  contents: read
-  pull-requests: read
-  statuses: write
+permissions: {}
 
 jobs:
-  check:
+  auth-branch-source:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate this pull request's source
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          case "$BASE_REF" in
+            main)
+              if [[ "$HEAD_REPO" == "$BASE_REPO" && ( "$HEAD_REF" == dev || "$HEAD_REF" =~ ^hotfix/[A-Za-z0-9][A-Za-z0-9._/-]*$ ) ]]; then
+                exit 0
+              fi
+              echo "Open a PR to main from this repository's dev or hotfix/* branch." >&2
+              ;;
+            dev)
+              if [[ "$HEAD_REPO" != "$BASE_REPO" || ( "$HEAD_REF" != main && "$HEAD_REF" != dev ) ]]; then
+                exit 0
+              fi
+              echo "Open a PR to dev from a work branch." >&2
+              ;;
+          esac
+          exit 1
+
+  publish:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
     steps:
       # Run from the trusted base branch. Never check out or execute PR code.
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
@@ -45,10 +77,12 @@ jobs:
               const rule = branch === 'main'
                 ? 'Open from this repository’s dev or hotfix/* branch'
                 : 'Open from a work branch';
-              // Updating another PR with the same head SHA must not reuse this PR's result.
-              await github.rest.repos.createCommitStatus({
-                owner, repo, sha: pr.merge_commit_sha, context: `auth-branch-flow/${branch}`,
-                state: allowed ? 'success' : 'failure', description: rule,
-                target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
-              });
+              // GitHub can regenerate the test merge commit without changing the PR head.
+              for (const sha of new Set([pr.head.sha, pr.merge_commit_sha])) {
+                await github.rest.repos.createCommitStatus({
+                  owner, repo, sha, context: `auth-branch-flow/${branch}`,
+                  state: allowed ? 'success' : 'failure', description: rule,
+                  target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+                });
+              }
             }
