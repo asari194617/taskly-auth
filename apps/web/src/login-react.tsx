@@ -69,30 +69,25 @@ async function requestMailCode(email: string): Promise<MailCodeDelivery> {
 }
 
 function LoginRestart({ title, requestID }: { title: string; requestID: string }) {
-  const [status, setStatus] = useState<"checking" | "available" | "unavailable">(requestID ? "checking" : "unavailable");
-  const query = new URLSearchParams({ request_id: requestID });
+  const [canRestart, setCanRestart] = useState(false);
+  const query = new URLSearchParams({ request_id: requestID }).toString();
 
   useEffect(() => {
     if (!requestID) return;
     let disposed = false;
-    function update(available: boolean) {
-      if (!disposed) setStatus(available ? "available" : "unavailable");
-    }
-    void request(`/auth/login/restart?${new URLSearchParams({ request_id: requestID })}`).then(
-      (response) => update(response.status === 204),
-      () => update(false),
+    void request(`/auth/login/restart?${query}`).then(
+      (response) => { if (!disposed) setCanRestart(response.status === 204); },
+      () => { if (!disposed) setCanRestart(false); },
     );
     return () => { disposed = true; };
-  }, [requestID]);
+  }, [requestID, query]);
 
   return <CharcoalProvider><main>
     <AuthHeader />
     <h1 id="login-restart-title" tabIndex={-1}>{title}</h1>
-    {status === "checking" && <LoadingStatus>{tr("元のサービスを確認しています", "Checking which service you came from")}</LoadingStatus>}
-    {status === "available" && <div className="login-restart-actions">
+    {canRestart ? <div className="login-restart-actions">
       <a href={`${apiBase}/oauth/restart?${query}`} referrerPolicy="no-referrer">{tr("元のサービスでログインをやり直す", "Restart sign-in from the original service")}</a>
-    </div>}
-    {status === "unavailable" && <p role="status">{tr("元のサービスに戻って、ログインを最初からやり直してください。", "Go back to the service you were using and start signing in again.")}</p>}
+    </div> : <p role="status">{tr("元のサービスに戻って、ログインを最初からやり直してください。", "Go back to the service you were using and start signing in again.")}</p>}
     <AuthFooter />
   </main></CharcoalProvider>;
 }
