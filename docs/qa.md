@@ -9,9 +9,21 @@
 ## ブランチとリリース
 
 - 通常の変更は `dev` から作業ブランチを切り、PR で `dev` に取り込む。Dependabot も `dev` を使用する。
-- `dev` の push で `build` が成功すると、QA VM がそのコミットを取り込む。配備後に QA で確認してから、`dev → main` の PR を作る。
+- `dev` の push で `build` が成功すると、QA VM がそのコミットを取り込む。配備後に QA で確認してから、`dev → main` の PR を作り、既存の線形履歴に合わせて Squash merge する。
 - 緊急修正は `main` から `hotfix/<内容>` を切り、同じリポジトリ内から `main` への PR を作る。通常の承認と CI を通した後、修正を作業ブランチ経由で `dev` にも取り込む。
 - `dev` と `main` は PR を必須とし、`auth-branch-flow/dev` と `auth-branch-flow/main` がそれぞれ起点ブランチを確認する。GitHub のテスト用マージコミットに結果を記録する。
+
+`main` に新しいコミットが入ったら、`dev` を更新する。次の手順で `main` の履歴を同期し、次の昇格 PR が最新の `main` を元に検証できるようにする。
+
+```sh
+git fetch origin main dev
+git switch -c "sync/main-$(git rev-parse --short origin/main)" origin/dev
+git merge --no-edit origin/main
+git push -u origin HEAD
+gh pr create --base dev
+```
+
+同期 PR は **Create a merge commit** でマージし、`main` のコミットを履歴に残す。
 
 ## QA VM
 
