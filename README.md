@@ -179,3 +179,5 @@ native アプリの実装はこのリポジトリにありません。本番ク�
 ## QA 環境
 
 [認証 QA の運用手順](docs/qa.md) にログインの検証方法、ブランチ運用、配備手順を記載しています。
+
+<!-- Temporary branch protection probe. -->
