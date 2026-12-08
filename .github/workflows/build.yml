@@ -192,6 +192,15 @@ jobs:
             printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> "$QA_ENV_FILE"
           done
           docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml up -d --build --wait --wait-timeout 240
+      - name: Verify the Japanese QA fixture
+        run: |
+          display_name=$(docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml exec -T db sh -c \
+            'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u"$MYSQL_USER" "$MYSQL_DATABASE" -N -e "$1"' \
+            sh "SELECT display_name FROM users WHERE email = 'qa-login@nagaoka-ct.ac.jp'")
+          if [[ "$display_name" != "QA テストユーザー" ]]; then
+            echo "The Japanese QA fixture has an unexpected display name: $display_name" >&2
+            exit 1
+          fi
       - run: python3 deploy/qa/smoke.py
       - if: failure()
         run: docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml logs --no-color --tail=80
