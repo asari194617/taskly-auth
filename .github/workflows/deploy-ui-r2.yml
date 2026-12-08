@@ -1,23 +1,14 @@
 name: deploy-auth-ui
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - apps/web/**
-      - .github/workflows/deploy-ui-r2.yml
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: taskly-auth-ui-production
-  cancel-in-progress: false
-
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
     environment: production-ui
     defaults:

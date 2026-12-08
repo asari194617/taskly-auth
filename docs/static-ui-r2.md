@@ -104,9 +104,9 @@ Repository environment `production-ui` に次を登録する。
 | secret | `R2_SECRET_ACCESS_KEY` | 対応する secret access key |
 | variable | `R2_BUCKET` | `taskly-auth-ui` |
 
-`deploy-ui-r2.yml` は `main` への UI 関連変更の push と手動実行で、次の順に処理する。
+`deploy-ui-r2.yml` は `build.yml` から呼び出し、同じリビジョンの本番 API を検証した後に UI を配信する。次の順に処理する。
 
-`production-ui` environment のデプロイブランチは `main` のみ許可する。ワークフローの deploy job も `refs/heads/main` 以外では実行しない。`main` は PR、`test`・`ui`・`oauth-smoke`・`mcp-oauth-integration` の成功を必須にし、管理者にも適用する。通常の更新は PR のマージ後に自動デプロイされる。ロールバックは直前の安定版を `main` に revert した PR を同じチェックで通してマージする。任意ブランチからの手動実行では environment secret を使えない。
+`production-ui` environment のデプロイブランチは `main` のみ許可する。ワークフローの deploy job も `refs/heads/main` 以外では実行しない。`main` は PR、`test`・`ui`・`oauth-smoke`・`mcp-oauth-integration` の成功を必須にし、管理者にも適用する。通常の更新は PR のマージ後に自動デプロイされる。手動で再実行するときも、保護された `main` で `build` の `deploy_production` を有効にする。ロールバックは直前の安定版を `main` に戻す PR を同じチェックで通してマージする。[本番配備の詳細](production-deploy.md)を参照。
 
 1. lockfile を使って依存を再現する。
 2. UI の test と build を実行する。
