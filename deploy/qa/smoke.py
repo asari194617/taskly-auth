@@ -19,8 +19,10 @@ def request(url, expected, body=None):
     headers = {"Host": target.netloc}
     if port == 13667:
         headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in COOKIES.items())
-    if body is not None or target.path.startswith("/auth/"):
-        headers.update({"Origin": AUTH, "X-Auth-UI": "1", "Content-Type": "application/json"})
+    if target.path.startswith("/auth/"):
+        headers.update({"Sec-Fetch-Site": "same-origin", "X-Auth-UI": "1"})
+    if body is not None:
+        headers.update({"Origin": AUTH, "Content-Type": "application/json"})
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         path = target.path + ("?" + target.query if target.query else "")
