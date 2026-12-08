@@ -88,11 +88,15 @@ type cityGeoRecord struct {
 }
 
 func (db *cityGeoDB) lookup(ip netip.Addr) (*loginLocation, error) {
-	if db == nil || !ip.IsValid() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() {
+	if db == nil || ip.Zone() != "" {
+		return nil, nil
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || isCloudflarePseudoIPv4(ip) {
 		return nil, nil
 	}
 	var record cityGeoRecord
-	if err := db.reader.Lookup(ip.Unmap()).Decode(&record); err != nil {
+	if err := db.reader.Lookup(ip).Decode(&record); err != nil {
 		return nil, err
 	}
 	city := cleanHistoryText(record.City.Names["en"], 128)
@@ -124,7 +128,12 @@ type loginGeoEvidence struct {
 }
 
 func (a *app) resolveLoginLocation(ip, ipSource *string) *loginGeoEvidence {
-	if a.geoDB == nil || ip == nil || ipSource == nil || (*ipSource != "cloudflare" && *ipSource != "direct_socket") {
+	if a.geoDB == nil || ip == nil || ipSource == nil {
+		return nil
+	}
+	switch *ipSource {
+	case "cloudflare", "direct_socket", loginIPSourceNginxDirect:
+	default:
 		return nil
 	}
 	parsed, err := netip.ParseAddr(*ip)

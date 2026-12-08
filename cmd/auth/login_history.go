@@ -14,6 +14,7 @@ import (
 )
 
 const loginHistoryPageSize = 50
+const loginIPSourceNginxDirect = "nginx_direct"
 
 type loginLocation struct {
 	City    string `json:"city"`
@@ -35,7 +36,7 @@ type loginHistoryEntry struct {
 }
 
 // Kept from Cloudflare's published IPv4 and IPv6 lists. Refresh these ranges
-// regularly: a new edge range would be labeled nginx_remote_addr until then.
+// regularly if a deployment accepts traffic from Cloudflare.
 // Never substitute an untrusted X-Forwarded-For value for the visitor IP.
 var cloudflareRanges = []netip.Prefix{
 	netip.MustParsePrefix("173.245.48.0/20"), netip.MustParsePrefix("103.21.244.0/22"),
@@ -80,7 +81,7 @@ func parseHistoryTrustedProxyPeer(value string) (netip.Addr, error) {
 // The existing Nginx vhost is trusted only when its exact Docker gateway is
 // the socket peer; Nginx overwrites X-Real-IP. Location is resolved locally
 // from the validated visitor IP, never from HTTP location headers.
-func loginRequestEvidence(r *http.Request, trustedPeer netip.Addr) (*string, *string, *string) {
+func loginRequestEvidence(r *http.Request, trustedPeer netip.Addr, directNginx bool) (*string, *string, *string) {
 	var ip, source *string
 	peer := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(peer); err == nil {
@@ -105,6 +106,9 @@ func loginRequestEvidence(r *http.Request, trustedPeer netip.Addr) (*string, *st
 				ipValue := realIP.Unmap().String()
 				ip = &ipValue
 				sourceValue := "nginx_remote_addr"
+				if directNginx {
+					sourceValue = loginIPSourceNginxDirect
+				}
 				source = &sourceValue
 			}
 		}

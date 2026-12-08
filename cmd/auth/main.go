@@ -31,6 +31,7 @@ type app struct {
 	internalToken           string
 	securityStepUpRequired  bool
 	historyTrustedProxyPeer netip.Addr
+	historyDirectNginx      bool
 	geoDB                   *cityGeoDB
 	beforeSessionUserLock   func() // test hook for credential-change ordering
 }
@@ -71,6 +72,13 @@ func main() {
 		alerts.sendSync("Taskly auth startup failed: login history proxy peer invalid")
 		log.Fatal(err)
 	}
+	historyDirectNginx := env("AUTH_HISTORY_DIRECT_NGINX", "0")
+	if historyDirectNginx != "0" && historyDirectNginx != "1" {
+		log.Fatal("AUTH_HISTORY_DIRECT_NGINX must be 0 or 1")
+	}
+	if historyDirectNginx == "1" && !historyTrustedProxyPeer.IsValid() {
+		log.Fatal("AUTH_HISTORY_DIRECT_NGINX requires AUTH_HISTORY_TRUSTED_PROXY_PEER")
+	}
 	geoDB, err := openCityGeoDB(os.Getenv("AUTH_GEOIP_MMDB_PATH"))
 	if err != nil {
 		alerts.sendSync("Taskly auth startup failed: IP geolocation database invalid")
@@ -96,6 +104,7 @@ func main() {
 		internalToken:           os.Getenv("AUTH_INTERNAL_TOKEN"),
 		securityStepUpRequired:  stepUpSetting == "1",
 		historyTrustedProxyPeer: historyTrustedProxyPeer,
+		historyDirectNginx:      historyDirectNginx == "1",
 		geoDB:                   geoDB,
 	}
 	if a.loginStartURI != "" && !validLoginStartURI(a.loginStartURI) {
