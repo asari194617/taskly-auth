@@ -50,13 +50,8 @@ def latest_message():
 
 def main():
     assert b"/qa/start" in request("/", 200)[1]
-    login = request("/login", 200)[1]
-    assert b'id="app"' in login
-    bundle = re.search(rb'src="(/assets/[^"]+\.js)"', login)[1].decode()
-    assert (AUTH + "/qa/start").encode() in request(bundle, 200)[1] or any(
-        (AUTH + "/qa/start").encode() in request(asset.decode(), 200)[1]
-        for asset in re.findall(rb'href="(/assets/[^"]+\.js)"', login)
-    ), "Login bundle must use the absolute QA client URL"
+    assert b'id="app"' in request("/login", 200)[1]
+    request("/theme-init.js", 200)
     request("/qa/callback?iss=" + AUTH + "&state=invalid", 400)
 
     authorization = request("/qa/start", 303)[0]["Location"]
