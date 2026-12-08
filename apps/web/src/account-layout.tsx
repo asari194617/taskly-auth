@@ -1,4 +1,4 @@
-import { CharcoalProvider, SegmentedControl } from "@charcoal-ui/react";
+import { Button, CharcoalProvider, SegmentedControl } from "@charcoal-ui/react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { AuthFooter } from "./auth-footer";
 import { AuthHeader } from "./auth-header";
@@ -35,7 +35,11 @@ export function AccountLayout({ page, children }: { page: AccountPage; children:
 
   return <CharcoalProvider>
     <div className="account-page">
-      <AuthHeader />
+      <AuthHeader>
+        <Button type="button" onClick={() => location.replace("/logout?from=account")}>
+          {tr("ログアウト", "Sign out")}
+        </Button>
+      </AuthHeader>
       <div className="account-layout">
         <nav className="account-menu" aria-label={tr("アカウントメニュー", "Account menu")}>
           <div

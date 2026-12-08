@@ -94,7 +94,18 @@ def main():
     assert new_authorization != authorization
     new_callback = request(new_authorization, 302)[0]["Location"]
     assert "ログイン完了".encode() in request(new_callback, 200)[1]
-    print("QA smoke passed: Mailpit login, PKCE callback and UserInfo, replay rejection, and restart")
+
+    request("/profile", 200)
+    request("/auth/profile", 200)
+    auth_session = COOKIES["__Host-taskly_auth_session"]
+    assert auth_session
+    request("/logout?from=account", 200)
+    request("/auth/logout", 204, {})
+    assert COOKIES["__Host-taskly_auth_session"] == ""
+    COOKIES["__Host-taskly_auth_session"] = auth_session
+    request("/auth/profile", 401)
+    request("/auth/logout", 204, {})
+    print("QA smoke passed: Mailpit login, PKCE callback and UserInfo, replay rejection, restart, and Auth sign-out")
 
 
 if __name__ == "__main__":
