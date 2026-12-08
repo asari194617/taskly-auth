@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
 concurrency:
@@ -175,9 +175,31 @@ jobs:
       - name: Stop development auth service
         if: always()
         run: docker compose down -v
+  qa-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QA_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start the isolated QA stack
+        run: |
+          umask 077
+          QA_ENV_FILE="$RUNNER_TEMP/taskly-auth-qa.env"
+          cp deploy/qa/qa.env.example "$QA_ENV_FILE"
+          printf 'QA_ENV_FILE=%s\n' "$QA_ENV_FILE" >> "$GITHUB_ENV"
+          for key in QA_DB_ROOT_PASSWORD QA_DB_PASSWORD QA_CLIENT_SECRET QA_INTERNAL_TOKEN QA_TOTP_KEY; do
+            printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> "$QA_ENV_FILE"
+          done
+          docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml up -d --build --wait --wait-timeout 240
+      - run: python3 deploy/qa/smoke.py
+      - if: failure()
+        run: docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml logs --no-color --tail=80
+      - if: always()
+        run: docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml down -v
   image:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: [test, ui, oauth-smoke, mcp-oauth-integration]
+    if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || github.event_name == 'workflow_dispatch'
+    needs: [test, ui, oauth-smoke, mcp-oauth-integration, qa-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read

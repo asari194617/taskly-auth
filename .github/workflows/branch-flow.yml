@@ -1,0 +1,54 @@
+name: Auth branch flow
+
+on:
+  pull_request_target:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      # Run from the trusted base branch. Never check out or execute PR code.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const branch = context.payload.pull_request?.base.ref ?? context.ref.slice('refs/heads/'.length);
+            const prs = context.payload.pull_request
+              ? [context.payload.pull_request]
+              : await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', base: branch, per_page: 100});
+            for (const {number} of prs) {
+              let pr;
+              for (let attempt = 0; attempt < 15; attempt++) {
+                ({data: pr} = await github.rest.pulls.get({owner, repo, pull_number: number}));
+                if (pr.state !== 'open' || pr.base.ref !== branch || pr.mergeable !== null) break;
+                await new Promise(resolve => setTimeout(resolve, 2000));
+              }
+              // Conflicted PRs cannot merge. A later synchronize or base push checks the new candidate.
+              if (pr.state !== 'open' || pr.base.ref !== branch || pr.mergeable === false) continue;
+              if (!pr.mergeable || !pr.merge_commit_sha) throw new Error(`No test merge commit for PR #${number}`);
+
+              const sameRepo = pr.head.repo?.id === pr.base.repo.id;
+              const source = pr.head.ref;
+              const allowed = branch === 'main'
+                ? sameRepo && (source === 'dev' || /^hotfix\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(source))
+                : branch === 'dev' && !(sameRepo && (source === 'main' || source === 'dev'));
+              const rule = branch === 'main'
+                ? 'Open from this repository’s dev or hotfix/* branch'
+                : 'Open from a work branch';
+              // Updating another PR with the same head SHA must not reuse this PR's result.
+              await github.rest.repos.createCommitStatus({
+                owner, repo, sha: pr.merge_commit_sha, context: `auth-branch-flow/${branch}`,
+                state: allowed ? 'success' : 'failure', description: rule,
+                target_url: `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+              });
+            }

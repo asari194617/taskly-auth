@@ -1,0 +1,107 @@
+name: taskly-auth-qa
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${QA_DB_ROOT_PASSWORD:?}
+      MYSQL_USER: auth
+      MYSQL_PASSWORD: ${QA_DB_PASSWORD:?}
+      MYSQL_DATABASE: taskly_auth
+      TZ: UTC
+    volumes:
+      - qa-db:/var/lib/mysql
+      - ../../schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - ./fixtures.sql:/docker-entrypoint-initdb.d/002-qa-users.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--protocol=tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  auth:
+    image: taskly-auth-qa-api:${QA_REVISION:?}
+    build: ../..
+    restart: unless-stopped
+    environment:
+      NODE_ENV: qa
+      AUTH_ADDR: 0.0.0.0:3067
+      AUTH_ISSUER: ${QA_ORIGIN:?}
+      AUTH_UI_URL: ${QA_ORIGIN:?}
+      AUTH_DSN: auth:${QA_DB_PASSWORD:?}@tcp(db:3306)/taskly_auth?parseTime=true&charset=utf8mb4&loc=UTC
+      AUTH_INTERNAL_TOKEN: ${QA_INTERNAL_TOKEN:?}
+      OAUTH_CLIENT_ID: taskly-auth-qa
+      OAUTH_CLIENT_SECRET: ${QA_CLIENT_SECRET:?}
+      OAUTH_REDIRECT_URI: ${QA_ORIGIN:?}/qa/callback
+      OAUTH_LOGIN_START_URI: ${QA_ORIGIN:?}/qa/start
+      TASKLY_PROFILE_SYNC_URL: ""
+      TOTP_ENC_KEY: ${QA_TOTP_KEY:?}
+      WEBAUTHN_RP_ID: ${QA_HOSTNAME:?}
+      SMTP_HOST: mail
+      SMTP_PORT: "1025"
+      SMTP_FROM: auth-qa@taskly.example
+      SMTP_TLS: none
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3067/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    image: taskly-auth-qa-web:${QA_REVISION:?}
+    build:
+      context: ../../apps/web
+      dockerfile: ../../deploy/qa/web.Dockerfile
+      args:
+        QA_ORIGIN: ${QA_ORIGIN:?}
+    restart: unless-stopped
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:13667:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  client:
+    image: python:3.14-alpine
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    environment:
+      QA_ORIGIN: ${QA_ORIGIN:?}
+      QA_MAIL_ORIGIN: ${QA_MAIL_ORIGIN:?}
+      QA_CLIENT_SECRET: ${QA_CLIENT_SECRET:?}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./client.py:/app/client.py:ro
+    command: ["python", "/app/client.py"]
+
+  mail:
+    image: axllent/mailpit:v1.31.1
+    restart: unless-stopped
+    environment:
+      MP_LABEL: Taskly Auth QA
+      MP_MAX_AGE: 24h
+      MP_MAX_MESSAGES: "100"
+      MP_DATABASE: /data/mailpit.db
+      MP_DISABLE_VERSION_CHECK: "true"
+    volumes:
+      - qa-mail:/data
+    ports:
+      - "127.0.0.1:13668:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  qa-db:
+  qa-mail:
