@@ -2,10 +2,18 @@ name: build
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: Deploy the tested main revision to production
+        type: boolean
+        default: false
   push:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_production == true)) && 'taskly-auth-production' || format('taskly-auth-build-{0}', github.run_id) }}
+  cancel-in-progress: false
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,7 +25,7 @@ jobs:
           cache: true
       - run: go test ./...
       - run: go vet ./...
-      - run: python3 -m unittest scripts/test_check_release_readiness.py
+      - run: python3 -m unittest discover -s scripts
   ui:
     runs-on: ubuntu-latest
     defaults:
@@ -187,15 +195,58 @@ jobs:
           context: .
           push: true
           tags: ghcr.io/asari194617/taskly-auth:${{ github.sha }}
-      - name: Save private image for production-host staging
-        if: github.event_name == 'workflow_dispatch'
+      - name: Save image for production-host deployment
         run: |
           docker pull ghcr.io/asari194617/taskly-auth:${{ github.sha }}
           docker save ghcr.io/asari194617/taskly-auth:${{ github.sha }} -o "$RUNNER_TEMP/taskly-auth-image.tar"
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch'
         with:
           name: taskly-auth-image-${{ github.sha }}
           path: ${{ runner.temp }}/taskly-auth-image.tar
           retention-days: 3
           compression-level: 0
+  deploy-api:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_production))
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production-api
+    outputs:
+      deployed: ${{ steps.release.outputs.deployed }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: taskly-auth-image-${{ github.sha }}
+          path: ${{ runner.temp }}/auth-image
+      - name: Deploy and verify the API
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_SSH_HOST_KEY: ${{ secrets.PROD_SSH_HOST_KEY }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "A newer main revision is available. This run will leave production as-is."
+            exit 0
+          fi
+          : "${PROD_HOST:?}" "${PROD_USER:?}" "${PROD_SSH_KEY:?}" "${PROD_SSH_HOST_KEY:?}"
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/auth-ssh.XXXXXX")
+          trap 'rm -r -- "$ssh_dir"' EXIT
+          printf '%s\n' "$PROD_SSH_KEY" > "$ssh_dir/key"
+          printf '%s %s\n' "$PROD_HOST" "$PROD_SSH_HOST_KEY" > "$ssh_dir/known_hosts"
+          archive="$RUNNER_TEMP/auth-image/taskly-auth-image.tar"
+          checksum=$(sha256sum "$archive" | cut -d' ' -f1)
+          ssh -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            "$PROD_USER@$PROD_HOST" "deploy $GITHUB_SHA $checksum" < "$archive"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+  deploy-ui:
+    needs: deploy-api
+    if: needs.deploy-api.outputs.deployed == 'true'
+    uses: ./.github/workflows/deploy-ui-r2.yml
+    secrets: inherit
