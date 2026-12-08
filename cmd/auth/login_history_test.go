@@ -233,12 +233,12 @@ func TestLoginRequestEvidenceDirectSocketAndSanitization(t *testing.T) {
 	r.Header.Set("X-Forwarded-For", "1.1.1.1")
 	r.Header.Set("X-Real-IP", "1.1.1.1")
 	r.Header.Set("User-Agent", "ExampleBrowser/1.0")
-	ip, device, source := loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"))
+	ip, device, source := loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"), false)
 	if stringValue(ip) != "8.8.8.8" || stringValue(device) != "ExampleBrowser/1.0" || stringValue(source) != "direct_socket" {
 		t.Fatalf("untrusted proxy headers were accepted: ip=%v source=%v", ip, source)
 	}
 	r.RemoteAddr = "172.18.0.2:54321"
-	ip, _, source = loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"))
+	ip, _, source = loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"), false)
 	if ip != nil || source != nil {
 		t.Fatalf("untrusted Docker peer headers were accepted: ip=%v source=%v", ip, source)
 	}
@@ -255,6 +255,7 @@ func TestLoginRequestEvidenceExistingNginxFallback(t *testing.T) {
 		{"Cloudflare IPv4", "172.18.0.1:5000", "173.245.48.10", "203.0.113.10", "203.0.113.10", "cloudflare"},
 		{"Cloudflare IPv6", "172.18.0.1:5000", "2606:4700::1", "2001:db8::10", "2001:db8::10", "cloudflare"},
 		{"direct origin ignores forged CF and X-Auth", "172.18.0.1:5000", "198.51.100.8", "203.0.113.10", "198.51.100.8", "nginx_remote_addr"},
+		{"direct origin IPv6", "172.18.0.1:5000", "2001:4860:4860::8888", "203.0.113.10", "2001:4860:4860::8888", "nginx_remote_addr"},
 		{"invalid real IP", "172.18.0.1:5000", "garbage", "203.0.113.10", "", ""},
 		{"missing Cloudflare visitor IP", "172.18.0.1:5000", "173.245.48.10", "", "", ""},
 		{"invalid Cloudflare visitor IP", "172.18.0.1:5000", "173.245.48.10", "127.0.0.1", "", ""},
@@ -271,9 +272,15 @@ func TestLoginRequestEvidenceExistingNginxFallback(t *testing.T) {
 			r.Header.Set("X-Auth-Client-IP", "198.51.100.55")
 			r.Header.Set("X-Auth-IP-Source", "cloudflare")
 			r.Header.Set("X-Auth-Geo-City", "Fake City")
-			ip, _, source := loginRequestEvidence(r, trustedPeer)
-			if stringValue(ip) != test.wantIP || stringValue(source) != test.wantSource {
-				t.Fatalf("fallback evidence: ip=%q source=%q, want ip=%q source=%q", stringValue(ip), stringValue(source), test.wantIP, test.wantSource)
+			for _, directNginx := range []bool{false, true} {
+				wantSource := test.wantSource
+				if directNginx && wantSource == "nginx_remote_addr" {
+					wantSource = loginIPSourceNginxDirect
+				}
+				ip, _, source := loginRequestEvidence(r, trustedPeer, directNginx)
+				if stringValue(ip) != test.wantIP || stringValue(source) != wantSource {
+					t.Errorf("direct Nginx mode %t: ip=%q source=%q, want ip=%q source=%q", directNginx, stringValue(ip), stringValue(source), test.wantIP, wantSource)
+				}
 			}
 		})
 	}
@@ -355,6 +362,57 @@ func TestFinishLoginPersistsDirectSocketEvidence(t *testing.T) {
 	entry := state.history[0].entry
 	if stringValue(entry.IPAddress) != "8.8.8.8" || stringValue(entry.IPSource) != "direct_socket" || entry.Location == nil || entry.Location.City != "Mountain View" || stringValue(entry.GeoSource) != geoIPSource || stringValue(entry.GeoRelease) != "2026-10" || stringValue(entry.GeoDBSHA256) != a.geoDB.sha256 || stringValue(entry.Device) != "ExampleBrowser/1.0" {
 		t.Fatalf("direct socket persisted wrong evidence: %+v", entry)
+	}
+}
+
+func TestFinishLoginPersistsDirectNginxLocation(t *testing.T) {
+	trustedPeer := netip.MustParseAddr("172.18.0.1")
+	for _, test := range []struct {
+		name, realIP string
+		directNginx  bool
+		wantLocation bool
+	}{
+		{"public visitor", "8.8.8.8", true, true},
+		{"direct mode disabled", "8.8.8.8", false, false},
+		{"private visitor", "10.0.0.1", true, false},
+		{"lookup miss", "1.1.1.1", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			state := &historyTestConnector{}
+			a := &app{
+				db: sql.OpenDB(state), alerts: &alerter{}, geoDB: makeTestGeoDB(t),
+				historyTrustedProxyPeer: trustedPeer, historyDirectNginx: test.directNginx,
+			}
+			defer a.db.Close()
+			r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+			r.RemoteAddr = "172.18.0.1:5000"
+			r.Header.Set("X-Real-IP", test.realIP)
+			r.Header.Set("CF-Connecting-IP", "8.8.8.9")
+			r.Header.Set("X-Auth-Geo-City", "Spoofed")
+			w := httptest.NewRecorder()
+			a.finishLogin(w, r, 7, "password")
+			if w.Code != http.StatusOK || len(state.history) != 1 {
+				t.Fatalf("Nginx login failed: status=%d history=%d", w.Code, len(state.history))
+			}
+			entry := state.history[0].entry
+			wantSource := "nginx_remote_addr"
+			if test.directNginx {
+				wantSource = loginIPSourceNginxDirect
+			}
+			if stringValue(entry.IPAddress) != test.realIP || stringValue(entry.IPSource) != wantSource {
+				t.Fatalf("unexpected Nginx IP evidence: %+v", entry)
+			}
+			if !test.wantLocation {
+				if entry.Location != nil || entry.GeoSource != nil || entry.GeoRelease != nil || entry.GeoDBSHA256 != nil {
+					t.Fatalf("unexpected location evidence: %+v", entry)
+				}
+				return
+			}
+			wantLocation := loginLocation{City: "Mountain View", Region: "California", Country: "US"}
+			if entry.Location == nil || *entry.Location != wantLocation || stringValue(entry.GeoSource) != geoIPSource || stringValue(entry.GeoRelease) != a.geoDB.release || stringValue(entry.GeoDBSHA256) != a.geoDB.sha256 {
+				t.Fatalf("missing location or database provenance: %+v", entry)
+			}
+		})
 	}
 }
 

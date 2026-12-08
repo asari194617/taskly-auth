@@ -6,15 +6,17 @@
 
 ## IP の信頼境界
 
-本番の Go サービスはホスト `127.0.0.1:3070` の Nginx 経由で公開する。既存の Nginx vhost は `X-Real-IP` を TCP 接続元で上書きし、Cloudflare の `CF-Connecting-IP` を透過する。`.env.production` に `AUTH_HISTORY_TRUSTED_PROXY_PEER=172.18.0.1` を設定する。この値は現在の本番 Docker gateway をホスト公開ポート経由の一時コンテナで確認した値であり、別環境へそのまま流用しない。Go はソケット接続元が設定した単一 IP と完全に一致するときだけ `X-Real-IP` を読む。`X-Real-IP` が[公式 Cloudflare IP 範囲](https://www.cloudflare.com/ips/)に含まれ、かつ `CF-Connecting-IP` が有効な公開 IP の場合、その値を訪問者 IP として記録する。Cloudflare 接続元なのに `CF-Connecting-IP` が欠落・不正なら IP は不明とする。Cloudflare 以外の接続元は `nginx_remote_addr` として IP を保存する。`X-Forwarded-For` と `X-Auth-*` は使わない。
+本番の Go サービスはホスト `127.0.0.1:3070` の Nginx 経由で公開する。既存の Nginx vhost は `X-Real-IP` を TCP 接続元で上書きし、Cloudflare の `CF-Connecting-IP` を透過する。`.env.production` に `AUTH_HISTORY_TRUSTED_PROXY_PEER=172.18.0.1` を設定する。この値は現在の本番 Docker gateway をホスト公開ポート経由の一時コンテナで確認した値であり、別環境へそのまま流用しない。Go はソケット接続元が設定した単一 IP と完全に一致するときだけ `X-Real-IP` を読む。`X-Real-IP` が[公式 Cloudflare IP 範囲](https://www.cloudflare.com/ips/)に含まれ、かつ `CF-Connecting-IP` が有効な公開 IP の場合、その値を訪問者 IP として記録する。Cloudflare 接続元なのに `CF-Connecting-IP` が欠落・不正なら IP は不明とする。`X-Forwarded-For` と `X-Auth-*` は使わない。
 
-Go は `AUTH_HISTORY_TRUSTED_PROXY_PEER` にプライベートまたはループバックの**単一 IP**だけを認める。共有 Docker ネットワークの別コンテナから直接接続しても接続元は gateway と異なるため、偽の `X-Real-IP` や `CF-Connecting-IP` を無視する。ホスト公開ポートは `127.0.0.1` に束縛されている。Docker ネットワーク構成を変更した際は gateway と実際の `RemoteAddr` を再確認する。Cloudflare の IP 範囲は Go に固定しており、[公式 IPv4](https://www.cloudflare.com/ips-v4)・[公式 IPv6](https://www.cloudflare.com/ips-v6)と定期的に照合する。新しい Cloudflare edge 範囲を認識するまでは、その edge IP が `nginx_remote_addr` として保存され得る。この取得元の IP からは位置を推定しない。
+Go は `AUTH_HISTORY_TRUSTED_PROXY_PEER` にプライベートまたはループバックの**単一 IP**だけを認める。共有 Docker ネットワークの別コンテナから直接接続しても接続元は gateway と異なるため、偽の `X-Real-IP` や `CF-Connecting-IP` を無視する。ホスト公開ポートは `127.0.0.1` に束縛されている。Docker ネットワーク構成を変更した際は gateway と実際の `RemoteAddr` を再確認する。Cloudflare の IP 範囲は Go に固定しており、[公式 IPv4](https://www.cloudflare.com/ips-v4)・[公式 IPv6](https://www.cloudflare.com/ips-v6)と定期的に照合する。
+
+利用者が Nginx に直接接続する本番構成（認証 API の DNS が **DNS only** で、Nginx の前段にプロキシや Tunnel がなく、`X-Real-IP` を TCP 接続元で上書きする）では、`.env.production` に `AUTH_HISTORY_DIRECT_NGINX=1` を設定する。信頼済み Nginx のその接続元を `nginx_direct` として新しい履歴に保存する。公式の Cloudflare edge 範囲からの接続では、引き続き検証済みの `CF-Connecting-IP` を使用する。Cloudflare プロキシや別の前段を導入する前に `AUTH_HISTORY_DIRECT_NGINX=0` に戻し、Auth を再作成する。既定値の `0` では、直接接続と未認識の Cloudflare edge を区別できない接続元を `nginx_remote_addr` として扱う。
 
 Cloudflare の Pseudo IPv4 **Overwrite Headers** 設定状態は未確認。`CF-Connecting-IP` が `240.0.0.0/4` の疑似 IPv4 なら、実際の利用者 IP として保存せず、IP と位置を不明にする。`CF-Connecting-IPv6` は信頼済み経路として検証していないため採用しない。
 
 ## ローカルの DB-IP City Lite による位置推定
 
-位置は、サーバーが上記の方法で確定した `cloudflare` 由来の訪問者 IP、または真の公開 `direct_socket` 接続元だけを対象に、ローカルの [DB-IP City Lite MMDB](https://db-ip.com/db/download/ip-to-city-lite)で推定する。`nginx_remote_addr` は直結利用者と未認識の Cloudflare edge を区別できないため、IP は保存しても位置を不明にする。プライベート IP、ループバック、データベースに該当行がない IP も位置は不明とする。利用者 IP を外部の位置情報 API に送信しない。位置は IP からの概算で、VPN、通信事業者の出口、データの誤差により実際の所在地と一致しない。User-Agent も端末が自由に申告できるため、端末の確証にはならない。
+位置は、上記の方法で確定した `cloudflare`・`nginx_direct`・`direct_socket` 由来の公開 IP を対象に、ローカルの [DB-IP City Lite MMDB](https://db-ip.com/db/download/ip-to-city-lite)で推定する。`nginx_remote_addr`、プライベート IP、ループバック、データベースに該当行がない IP の位置は不明とする。利用者 IP を外部の位置情報 API に送信しない。位置は IP からの概算で、VPN、通信事業者の出口、データの誤差により実際の所在地と一致しない。User-Agent も端末が自由に申告できるため、端末の確証にはならない。
 
 DB-IP City Lite は月次更新、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)で提供され、表示画面に [DB-IP](https://db-ip.com) への帰属リンクが必要。ログイン履歴ページにそのリンクを表示し、CSV にも `location_source_url` を含める。都市・地域は MMDB の英語名、国は ISO 3166-1 alpha-2 を保存する。位置を保存する行には `geo_source=dbip_city_lite`、MMDB のビルド日時から得た `geo_db_release=YYYY-MM`、読み込んだ**同じバイト列**の `geo_db_sha256` を固定する。CSV の出力時に現在の DB で位置を再計算しない。
 
