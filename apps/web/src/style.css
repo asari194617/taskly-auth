@@ -46,6 +46,10 @@ body:not([data-charcoal]) .secondary-button { color: var(--charcoal-color-text-d
 .secondary-body:not([data-charcoal]) button:hover { background: var(--charcoal-color-container-hover); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .actions button { flex: 1; }
+#login-restart-title:focus { outline: none; }
+.login-restart-actions { display: grid; gap: 10px; margin-top: 20px; }
+.login-restart-actions a { display: grid; place-items: center; min-height: 44px; padding: 8px 12px; border: 1px solid var(--charcoal-color-border-default); border-radius: 8px; color: var(--charcoal-color-text-default); text-align: center; text-decoration: none; }
+.login-restart-actions a:hover { background: var(--charcoal-color-container-hover); }
 .alternative-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--charcoal-color-border-secondary); }
 .alternative-actions p { margin: 0; font-weight: 600; }
 .alternative-actions button { width: 100%; }

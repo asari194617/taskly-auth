@@ -35,6 +35,7 @@ export interface LoginFlow {
 }
 
 const key = "taskly-auth-login-flow";
+const forwardedRequestPrefix = "taskly-auth-forwarded-request:";
 const requestIDPattern = /^[A-Za-z0-9._~-]{43,128}$/;
 export const schoolEmailSuffix = "@nagaoka-ct.ac.jp";
 const localPartPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i;
@@ -77,6 +78,7 @@ export function securityMfaURL(section: SecurityDetailSection): string {
 export function startFlow(search: string, storage: Storage): LoginFlow | null {
   const params = new URLSearchParams(search);
   const requestID = params.get("request_id") ?? "";
+  if (params.get("error") === "authorization_expired" || (requestID && storage.getItem(forwardedRequestPrefix + requestID))) return null;
   const next = params.get("next");
   const management = !requestID && (next === "passkeys" || next === "security" || next === "profile" || next === "login-history") ? next : "";
   if (!requestID && !next) {
@@ -122,6 +124,11 @@ export function saveFlow(flow: LoginFlow, storage: Storage): void {
   storage.setItem(key, JSON.stringify(flow));
 }
 
-export function clearFlow(storage: Storage): void {
+export function isCurrentOAuthRequest(requestID: string, storage: Storage): boolean {
+  return !requestID || loadFlow(storage)?.requestID === requestID;
+}
+
+export function finishFlow(flow: LoginFlow, storage: Storage): void {
+  if (flow.requestID) storage.setItem(forwardedRequestPrefix + flow.requestID, "1");
   storage.removeItem(key);
 }

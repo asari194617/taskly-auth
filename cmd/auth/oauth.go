@@ -88,7 +88,11 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	var req authorizationRequest
 	err := a.db.QueryRowContext(ctx, `SELECT client_id,redirect_uri,state_value,code_challenge,scope_value,expires_at FROM oauth_authorization_requests WHERE id_hash=?`, digest(requestID)).Scan(&req.clientID, &req.redirectURI, &req.state, &req.challenge, &req.scope, &req.expires)
-	if err != nil || time.Now().UTC().After(req.expires) || !a.registeredRedirect(req.clientID, req.redirectURI) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !time.Now().UTC().Before(req.expires)) {
+		a.authorizationRestart(w, r)
+		return
+	}
+	if err != nil || !a.registeredRedirect(req.clientID, req.redirectURI) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -118,6 +122,10 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		a.authorizationRestart(w, r)
+		return
+	}
 	if err != nil || n != 1 {
 		oauthError(w, 400, "invalid_request")
 		return
@@ -135,6 +143,14 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	query.Set("iss", a.issuer)
 	redirect.RawQuery = query.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound)
+}
+
+func (a *app) authorizationRestart(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("restart") == "1" {
+		http.Redirect(w, r, a.uiURL+"/login?error=authorization_expired", http.StatusSeeOther)
+		return
+	}
+	oauthError(w, http.StatusBadRequest, "invalid_request")
 }
 
 func (a *app) authenticateClient(w http.ResponseWriter, r *http.Request) bool {
