@@ -5,7 +5,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("../src/login-flow.ts", import.meta.url), "utf8");
 const compiled = stripTypeScriptTypes(source, { mode: "strip" });
-const { startFlow, loadFlow, saveFlow, clearFlow, normalizeLoginEmail, parseLoginMfaMethods, parseLoginMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+const { startFlow, loadFlow, saveFlow, finishFlow, isCurrentOAuthRequest, normalizeLoginEmail, parseLoginMfaMethods, parseLoginMethods, schoolEmailLocalPart, securityDetailSection, securityDetailURL, securityLoginURL, securityMfaURL } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
 const storage = () => {
   const values = new Map();
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
@@ -34,8 +34,33 @@ test("OAuth context and email stay in tab storage across page navigation", () =>
   assert.equal(startFlow("", tab).email, "");
   assert.equal(loadFlow(tab).challenge, "");
   assert.equal(loadFlow(tab).methodStep, undefined);
-  clearFlow(tab);
+  finishFlow(flow, tab);
   assert.equal(loadFlow(tab), null);
+});
+
+test("a page restored after OAuth handoff cannot continue or recreate the old request", () => {
+  const tab = storage();
+  const flow = startFlow(`?request_id=${requestID}`, tab);
+  assert.equal(isCurrentOAuthRequest(flow.requestID, tab), true);
+
+  finishFlow(flow, tab);
+  assert.equal(isCurrentOAuthRequest(flow.requestID, tab), false);
+  assert.equal(startFlow(`?request_id=${flow.requestID}`, tab), null);
+
+  const fresh = startFlow(`?request_id=${"b".repeat(43)}`, tab);
+  assert.equal(startFlow(`?request_id=${flow.requestID}`, tab), null);
+  assert.equal(isCurrentOAuthRequest(fresh.requestID, tab), true);
+  assert.equal(isCurrentOAuthRequest(flow.requestID, tab), false);
+
+  finishFlow(fresh, tab);
+  assert.equal(startFlow(`?request_id=${flow.requestID}`, tab), null);
+});
+
+test("an unavailable authorization request opens recovery without restarting a stored flow", () => {
+  const tab = storage();
+  const flow = startFlow(`?request_id=${requestID}`, tab);
+  assert.equal(startFlow("?error=authorization_expired", tab), null);
+  assert.deepEqual(loadFlow(tab), flow);
 });
 
 test("invalid OAuth request and unknown management target are rejected", () => {
