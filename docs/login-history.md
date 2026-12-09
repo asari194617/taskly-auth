@@ -14,9 +14,11 @@ Go は `AUTH_HISTORY_TRUSTED_PROXY_PEER` にプライベートまたはループ
 
 Cloudflare の Pseudo IPv4 **Overwrite Headers** 設定状態は未確認。`CF-Connecting-IP` が `240.0.0.0/4` の疑似 IPv4 なら、実際の利用者 IP として保存せず、IP と位置を不明にする。`CF-Connecting-IPv6` は信頼済み経路として検証していないため採用しない。
 
+共有 QA の `AUTH_HISTORY_CLOUDFLARE_TUNNEL=1` では、Tunnel 専用リスナーに届いた `CF-Connecting-IP` で Nginx が `X-Auth-CF-Tunnel-IP` を上書きし、ホスト上のスモークテスト用リスナーではこのヘッダーを削除する。Auth は専用ネットワーク上で設定済みの Nginx 接続元と一致する場合のみこのヘッダーを読み、有効な IP を `cloudflare_tunnel` として記録する。このモードは `AUTH_HISTORY_DIRECT_NGINX` と併用できない。
+
 ## ローカルの DB-IP City Lite による位置推定
 
-位置は、上記の方法で確定した `cloudflare`・`nginx_direct`・`direct_socket` 由来の公開 IP を対象に、ローカルの [DB-IP City Lite MMDB](https://db-ip.com/db/download/ip-to-city-lite)で推定する。`nginx_remote_addr`、プライベート IP、ループバック、データベースに該当行がない IP の位置は不明とする。利用者 IP を外部の位置情報 API に送信しない。位置は IP からの概算で、VPN、通信事業者の出口、データの誤差により実際の所在地と一致しない。User-Agent も端末が自由に申告できるため、端末の確証にはならない。
+位置は、上記の方法で確定した `cloudflare`・`cloudflare_tunnel`・`nginx_direct`・`direct_socket` 由来の公開 IP を対象に、ローカルの [DB-IP City Lite MMDB](https://db-ip.com/db/download/ip-to-city-lite)で推定する。`nginx_remote_addr`、プライベート IP、ループバック、データベースに該当行がない IP の位置は不明とする。利用者 IP を外部の位置情報 API に送信しない。位置は IP からの概算で、VPN、通信事業者の出口、データの誤差により実際の所在地と一致しない。User-Agent も端末が自由に申告できるため、端末の確証にはならない。
 
 DB-IP City Lite は月次更新、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)で提供され、表示画面に [DB-IP](https://db-ip.com) への帰属リンクが必要。ログイン履歴ページにそのリンクを表示し、CSV にも `location_source_url` を含める。都市・地域は MMDB の英語名、国は ISO 3166-1 alpha-2 を保存する。位置を保存する行には `geo_source=dbip_city_lite`、MMDB のビルド日時から得た `geo_db_release=YYYY-MM`、読み込んだ**同じバイト列**の `geo_db_sha256` を固定する。CSV の出力時に現在の DB で位置を再計算しない。
 

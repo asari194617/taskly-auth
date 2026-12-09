@@ -132,7 +132,7 @@ func (a *app) resolveLoginLocation(ip, ipSource *string) *loginGeoEvidence {
 		return nil
 	}
 	switch *ipSource {
-	case "cloudflare", "direct_socket", loginIPSourceNginxDirect:
+	case "cloudflare", "direct_socket", loginIPSourceNginxDirect, loginIPSourceCloudflareTunnel:
 	default:
 		return nil
 	}

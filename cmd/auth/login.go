@@ -426,7 +426,7 @@ func (a *app) finishLoginWithProof(w http.ResponseWriter, r *http.Request, id ui
 	}
 	loggedInAt := time.Now().UTC()
 	expires := loggedInAt.Add(12 * time.Hour)
-	ip, device, ipSource := loginRequestEvidence(r, a.historyTrustedProxyPeer, a.historyDirectNginx)
+	ip, device, ipSource := loginRequestEvidence(r, a.historyTrustedProxyPeer, a.historyProxyMode)
 	geo := a.resolveLoginLocation(ip, ipSource)
 	var city, region, country any
 	var geoSource, geoRelease, geoDBSHA256 any

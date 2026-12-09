@@ -21,6 +21,8 @@ def request(url, expected, body=None):
         headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in COOKIES.items())
     if target.path.startswith("/auth/"):
         headers.update({"Sec-Fetch-Site": "same-origin", "X-Auth-UI": "1"})
+    if target.path == "/auth/login":
+        headers.update({"CF-Connecting-IP": "8.8.8.8", "X-Auth-CF-Tunnel-IP": "8.8.8.8"})
     if body is not None:
         headers.update({"Origin": AUTH, "Content-Type": "application/json"})
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -77,6 +79,10 @@ def main():
     _, message = request(MAIL + "/api/v1/message/" + message_id, 200)
     code = re.search(r"\b[0-9]{6}\b", json.loads(message)["Text"])[0]
     request("/auth/login", 200, {"email": EMAIL, "code": code})
+    _, body = request("/auth/login-history", 200)
+    latest = json.loads(body)["history"][0]
+    assert latest["method"] == "code"
+    assert latest["ip_address"] is None and latest["location"] is None
 
     continuation = "/oauth/authorize?request_id=" + request_id + "&restart=1"
     callback = request(continuation, 302)[0]["Location"]
