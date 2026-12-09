@@ -1,6 +1,6 @@
 module github.com/asari194617/taskly-auth
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-sql-driver/mysql v1.11.0
