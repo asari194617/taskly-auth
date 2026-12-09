@@ -81,8 +81,8 @@ def main():
     request("/auth/login", 200, {"email": EMAIL, "code": code})
     _, body = request("/auth/login-history", 200)
     latest = json.loads(body)["history"][0]
-    assert latest["method"] == "code"
-    assert latest["ip_address"] is None and latest["location"] is None
+    assert latest["method"] == "email_code", "history does not contain the new email-code login"
+    assert latest["ip_address"] is None and latest["location"] is None, "loopback smoke accepted a visitor IP"
 
     continuation = "/oauth/authorize?request_id=" + request_id + "&restart=1"
     callback = request(continuation, 302)[0]["Location"]
