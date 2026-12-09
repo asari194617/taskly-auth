@@ -31,6 +31,9 @@ services:
       AUTH_UI_URL: ${QA_ORIGIN:?}
       AUTH_DSN: auth:${QA_DB_PASSWORD:?}@tcp(db:3306)/taskly_auth?parseTime=true&charset=utf8mb4&loc=UTC
       AUTH_INTERNAL_TOKEN: ${QA_INTERNAL_TOKEN:?}
+      AUTH_HISTORY_TRUSTED_PROXY_PEER: 172.30.66.2
+      AUTH_HISTORY_CLOUDFLARE_TUNNEL: "1"
+      AUTH_GEOIP_MMDB_PATH: ${QA_GEOIP_MMDB_PATH:-}
       OAUTH_CLIENT_ID: taskly-auth-qa
       OAUTH_CLIENT_SECRET: ${QA_CLIENT_SECRET:?}
       OAUTH_REDIRECT_URI: ${QA_ORIGIN:?}/qa/callback
@@ -42,6 +45,12 @@ services:
       SMTP_PORT: "1025"
       SMTP_FROM: auth-qa@taskly.example
       SMTP_TLS: none
+    networks:
+      default: {}
+      auth-proxy:
+        aliases: [auth-upstream]
+    volumes:
+      - ${QA_GEOIP_DIR:-./geoip}:/geoip:ro
     depends_on:
       db:
         condition: service_healthy
@@ -59,6 +68,11 @@ services:
       args:
         QA_ORIGIN: ${QA_ORIGIN:?}
     restart: unless-stopped
+    networks:
+      default:
+        gw_priority: 1
+      auth-proxy:
+        ipv4_address: 172.30.66.2
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
@@ -68,6 +82,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  tunnel:
+    profiles: [qa-tunnel]
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    network_mode: service:web
+    command: [tunnel, --no-autoupdate, run, --token-file, /run/tunnel-token]
+    volumes:
+      - type: bind
+        source: /etc/taskly-auth-qa/tunnel.token
+        target: /run/tunnel-token
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      web:
+        condition: service_healthy
+        restart: true
 
   client:
     image: python:3.14-alpine
@@ -105,3 +137,10 @@ services:
 volumes:
   qa-db:
   qa-mail:
+
+networks:
+  auth-proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.66.0/29

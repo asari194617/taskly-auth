@@ -233,12 +233,12 @@ func TestLoginRequestEvidenceDirectSocketAndSanitization(t *testing.T) {
 	r.Header.Set("X-Forwarded-For", "1.1.1.1")
 	r.Header.Set("X-Real-IP", "1.1.1.1")
 	r.Header.Set("User-Agent", "ExampleBrowser/1.0")
-	ip, device, source := loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"), false)
+	ip, device, source := loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"), historyProxyDefault)
 	if stringValue(ip) != "8.8.8.8" || stringValue(device) != "ExampleBrowser/1.0" || stringValue(source) != "direct_socket" {
 		t.Fatalf("untrusted proxy headers were accepted: ip=%v source=%v", ip, source)
 	}
 	r.RemoteAddr = "172.18.0.2:54321"
-	ip, _, source = loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"), false)
+	ip, _, source = loginRequestEvidence(r, netip.MustParseAddr("172.18.0.1"), historyProxyDefault)
 	if ip != nil || source != nil {
 		t.Fatalf("untrusted Docker peer headers were accepted: ip=%v source=%v", ip, source)
 	}
@@ -272,15 +272,43 @@ func TestLoginRequestEvidenceExistingNginxFallback(t *testing.T) {
 			r.Header.Set("X-Auth-Client-IP", "198.51.100.55")
 			r.Header.Set("X-Auth-IP-Source", "cloudflare")
 			r.Header.Set("X-Auth-Geo-City", "Fake City")
-			for _, directNginx := range []bool{false, true} {
+			r.Header.Set("X-Auth-CF-Tunnel-IP", "1.1.1.1")
+			for _, mode := range []historyProxyMode{historyProxyDefault, historyProxyDirectNginx} {
 				wantSource := test.wantSource
-				if directNginx && wantSource == "nginx_remote_addr" {
+				if mode == historyProxyDirectNginx && wantSource == "nginx_remote_addr" {
 					wantSource = loginIPSourceNginxDirect
 				}
-				ip, _, source := loginRequestEvidence(r, trustedPeer, directNginx)
+				ip, _, source := loginRequestEvidence(r, trustedPeer, mode)
 				if stringValue(ip) != test.wantIP || stringValue(source) != wantSource {
-					t.Errorf("direct Nginx mode %t: ip=%q source=%q, want ip=%q source=%q", directNginx, stringValue(ip), stringValue(source), test.wantIP, wantSource)
+					t.Errorf("proxy mode %d: ip=%q source=%q, want ip=%q source=%q", mode, stringValue(ip), stringValue(source), test.wantIP, wantSource)
 				}
+			}
+		})
+	}
+}
+
+func TestLoginRequestEvidenceCloudflareTunnel(t *testing.T) {
+	trustedPeer := netip.MustParseAddr("172.30.66.2")
+	for _, test := range []struct {
+		name, peer, header, wantIP, wantSource string
+	}{
+		{"IPv4", "172.30.66.2:5000", "8.8.8.8", "8.8.8.8", loginIPSourceCloudflareTunnel},
+		{"IPv6", "172.30.66.2:5000", "2001:4860:4860::8888", "2001:4860:4860::8888", loginIPSourceCloudflareTunnel},
+		{"untrusted peer", "172.30.66.3:5000", "8.8.8.8", "", ""},
+		{"missing sanitized header", "172.30.66.2:5000", "", "", ""},
+		{"private IP", "172.30.66.2:5000", "::ffff:10.0.0.1", "", ""},
+		{"pseudo IPv4", "172.30.66.2:5000", "240.1.2.3", "", ""},
+		{"multiple addresses", "172.30.66.2:5000", "8.8.8.8, 1.1.1.1", "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+			r.RemoteAddr = test.peer
+			r.Header.Set("X-Auth-CF-Tunnel-IP", test.header)
+			r.Header.Set("X-Real-IP", "173.245.48.10")
+			r.Header.Set("CF-Connecting-IP", "1.1.1.1")
+			ip, _, source := loginRequestEvidence(r, trustedPeer, historyProxyCloudflareTunnel)
+			if stringValue(ip) != test.wantIP || stringValue(source) != test.wantSource {
+				t.Fatalf("Tunnel evidence: ip=%q source=%q, want ip=%q source=%q", stringValue(ip), stringValue(source), test.wantIP, test.wantSource)
 			}
 		})
 	}
@@ -365,28 +393,30 @@ func TestFinishLoginPersistsDirectSocketEvidence(t *testing.T) {
 	}
 }
 
-func TestFinishLoginPersistsDirectNginxLocation(t *testing.T) {
+func TestFinishLoginPersistsTrustedProxyLocation(t *testing.T) {
 	trustedPeer := netip.MustParseAddr("172.18.0.1")
 	for _, test := range []struct {
-		name, realIP string
-		directNginx  bool
-		wantLocation bool
+		name, visitorIP, wantSource string
+		mode                        historyProxyMode
+		wantLocation                bool
 	}{
-		{"public visitor", "8.8.8.8", true, true},
-		{"direct mode disabled", "8.8.8.8", false, false},
-		{"private visitor", "10.0.0.1", true, false},
-		{"lookup miss", "1.1.1.1", true, false},
+		{"public visitor through direct Nginx", "8.8.8.8", loginIPSourceNginxDirect, historyProxyDirectNginx, true},
+		{"direct mode disabled", "8.8.8.8", "nginx_remote_addr", historyProxyDefault, false},
+		{"private visitor", "10.0.0.1", loginIPSourceNginxDirect, historyProxyDirectNginx, false},
+		{"lookup miss", "1.1.1.1", loginIPSourceNginxDirect, historyProxyDirectNginx, false},
+		{"public visitor through Cloudflare Tunnel", "8.8.8.8", loginIPSourceCloudflareTunnel, historyProxyCloudflareTunnel, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			state := &historyTestConnector{}
 			a := &app{
 				db: sql.OpenDB(state), alerts: &alerter{}, geoDB: makeTestGeoDB(t),
-				historyTrustedProxyPeer: trustedPeer, historyDirectNginx: test.directNginx,
+				historyTrustedProxyPeer: trustedPeer, historyProxyMode: test.mode,
 			}
 			defer a.db.Close()
 			r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 			r.RemoteAddr = "172.18.0.1:5000"
-			r.Header.Set("X-Real-IP", test.realIP)
+			r.Header.Set("X-Real-IP", test.visitorIP)
+			r.Header.Set("X-Auth-CF-Tunnel-IP", test.visitorIP)
 			r.Header.Set("CF-Connecting-IP", "8.8.8.9")
 			r.Header.Set("X-Auth-Geo-City", "Spoofed")
 			w := httptest.NewRecorder()
@@ -395,11 +425,7 @@ func TestFinishLoginPersistsDirectNginxLocation(t *testing.T) {
 				t.Fatalf("Nginx login failed: status=%d history=%d", w.Code, len(state.history))
 			}
 			entry := state.history[0].entry
-			wantSource := "nginx_remote_addr"
-			if test.directNginx {
-				wantSource = loginIPSourceNginxDirect
-			}
-			if stringValue(entry.IPAddress) != test.realIP || stringValue(entry.IPSource) != wantSource {
+			if stringValue(entry.IPAddress) != test.visitorIP || stringValue(entry.IPSource) != test.wantSource {
 				t.Fatalf("unexpected Nginx IP evidence: %+v", entry)
 			}
 			if !test.wantLocation {
