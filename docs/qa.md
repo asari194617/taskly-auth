@@ -4,6 +4,8 @@
 
 ログイン完了後にブラウザーの履歴から使い終わった認証画面に戻り、「元のサービスでログインをやり直す」から新しいリクエストを開始できる。パスキーなどを試す場合は、完了画面からアカウント設定を開く。共有アカウントでログイン方法を変更すると、ほかの検証にも影響する。
 
+ログイン履歴を検証する場合は、共有 QA の公開 URL から新たにメールコードでログインし、アカウント設定の「ログイン履歴」で最新行の「場所」を確認する。CSV の `ip_source` は `cloudflare_tunnel` になる。位置はログイン時に保存する。
+
 両方のサイトに Cloudflare Access がかかる。QA の MySQL と Mailpit は専用ボリュームを使用し、Auth が送信するメールは Mailpit 内に留まる。メールの保存上限は 24 時間、100 件。Taskly や企業ガイダンスへの連携は使わない。`qa-smoke@nagaoka-ct.ac.jp` は自動検証専用。
 
 ## ブランチとリリース
@@ -42,6 +44,8 @@ sudo journalctl -u taskly-auth-qa.service -n 80 --no-pager
 
 タイマーは約 2 分おきに `dev` を確認する。該当 SHA の push ビルドが成功したら API と静的 UI を同じ SHA からビルドし、OAuth と Mailpit のスモークが通過した SHA を `/srv/taskly-auth-qa/current` に記録する。起動や検証に失敗した場合は直前のサービスに戻す。QA の DB とメールのボリュームは維持する。DB を変更するリリースを戻す場合は、新しいスキーマで直前の API が起動できることを確認する。
 
-Cloudflare Tunnel の ingress は認証 QA を `http://127.0.0.1:13667`、メールキャッチャーを `http://127.0.0.1:13668` に接続する。開放先はこの 2 ホスト名に限定し、Cloudflare Access の許可ユーザーを管理する。
+Cloudflare Tunnel の ingress は認証 QA を `http://127.0.0.1:13667`、メールキャッチャーを `http://127.0.0.1:13668` に接続する。共有 QA の `qa.env` で `COMPOSE_PROFILES=qa-tunnel` を有効にし、トークンを `/etc/taskly-auth-qa/tunnel.token` に置く。コネクターは Web コンテナとネットワーク名前空間を共有し、認証の Tunnel 専用リスナーはその中のループバックに束縛する。旧ホストネットワークのコネクターから移行する際は、新コネクターの接続と両ホスト名の応答を確認してから旧コネクターを停止する。
+
+[DB-IP City Lite MMDB](login-history.md#本番導入と月次更新) を公式チェックサムで照合して配置する。`qa.env` の `QA_GEOIP_DIR` にホスト上のデータベースディレクトリ、`QA_GEOIP_MMDB_PATH` に `/geoip/` 以下の版付きファイルパスを設定する。新しい版に切り替えたときは、稼働中のリリースの Compose で `auth` コンテナを再作成して読み直す。
 
 CI は隔離した Compose 環境でメールコード発行・受信、認可コード交換、UserInfo、コールバック再利用の拒否、元のクライアントからの再開を検証する。QA VM で同じ検証を行うには、`sudo python3 /srv/taskly-auth-qa/current/deploy/qa/smoke.py` を実行する。

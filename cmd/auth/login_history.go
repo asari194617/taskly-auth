@@ -15,6 +15,15 @@ import (
 
 const loginHistoryPageSize = 50
 const loginIPSourceNginxDirect = "nginx_direct"
+const loginIPSourceCloudflareTunnel = "cloudflare_tunnel"
+
+type historyProxyMode uint8
+
+const (
+	historyProxyDefault historyProxyMode = iota
+	historyProxyDirectNginx
+	historyProxyCloudflareTunnel
+)
 
 type loginLocation struct {
 	City    string `json:"city"`
@@ -78,53 +87,86 @@ func parseHistoryTrustedProxyPeer(value string) (netip.Addr, error) {
 	return ip.Unmap(), nil
 }
 
-// The existing Nginx vhost is trusted only when its exact Docker gateway is
-// the socket peer; Nginx overwrites X-Real-IP. Location is resolved locally
-// from the validated visitor IP, never from HTTP location headers.
-func loginRequestEvidence(r *http.Request, trustedPeer netip.Addr, directNginx bool) (*string, *string, *string) {
-	var ip, source *string
-	peer := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(peer); err == nil {
-		peer = host
+func parseHistoryProxyMode(directNginx, cloudflareTunnel string, trustedPeer netip.Addr) (historyProxyMode, error) {
+	if directNginx != "0" && directNginx != "1" {
+		return historyProxyDefault, errors.New("AUTH_HISTORY_DIRECT_NGINX must be 0 or 1")
 	}
-	peerIP, peerErr := netip.ParseAddr(peer)
-	if peerErr == nil && trustedPeer.IsValid() && peerIP.Unmap() == trustedPeer {
-		// The current Nginx vhost sets X-Real-IP to its socket peer, so a
-		// direct-origin request cannot substitute a value here. Do not read
-		// CF-Connecting-IP unless that peer is a published Cloudflare edge.
-		realIP, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-IP")))
-		if err == nil && realIP.IsValid() && realIP.Zone() == "" && !realIP.IsUnspecified() && !realIP.IsMulticast() {
-			if isCloudflareAddress(realIP) {
-				visitorIP, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP")))
-				if err == nil && visitorIP.IsGlobalUnicast() && !visitorIP.IsPrivate() && visitorIP.Zone() == "" && !isCloudflarePseudoIPv4(visitorIP) {
-					ipValue := visitorIP.Unmap().String()
-					ip = &ipValue
-					sourceValue := "cloudflare"
-					source = &sourceValue
-				}
-			} else {
-				ipValue := realIP.Unmap().String()
-				ip = &ipValue
-				sourceValue := "nginx_remote_addr"
-				if directNginx {
-					sourceValue = loginIPSourceNginxDirect
-				}
-				source = &sourceValue
-			}
-		}
-	} else {
-		if peerErr == nil && peerIP.IsGlobalUnicast() && !peerIP.IsPrivate() {
-			ipValue := peerIP.Unmap().String()
-			ip = &ipValue
-			sourceValue := "direct_socket"
-			source = &sourceValue
-		}
+	if cloudflareTunnel != "0" && cloudflareTunnel != "1" {
+		return historyProxyDefault, errors.New("AUTH_HISTORY_CLOUDFLARE_TUNNEL must be 0 or 1")
 	}
+	if directNginx == "1" && cloudflareTunnel == "1" {
+		return historyProxyDefault, errors.New("login history proxy modes are mutually exclusive")
+	}
+	if (directNginx == "1" || cloudflareTunnel == "1") && !trustedPeer.IsValid() {
+		return historyProxyDefault, errors.New("login history proxy modes require AUTH_HISTORY_TRUSTED_PROXY_PEER")
+	}
+	if cloudflareTunnel == "1" {
+		return historyProxyCloudflareTunnel, nil
+	}
+	if directNginx == "1" {
+		return historyProxyDirectNginx, nil
+	}
+	return historyProxyDefault, nil
+}
+
+func loginRequestEvidence(r *http.Request, trustedPeer netip.Addr, mode historyProxyMode) (*string, *string, *string) {
+	ip, source := loginRequestIP(r, trustedPeer, mode)
 	var device *string
 	if value := cleanHistoryText(r.UserAgent(), 1024); value != "" {
 		device = &value
 	}
-	return ip, device, source
+	if !ip.IsValid() {
+		return nil, device, nil
+	}
+	ipValue := ip.Unmap().String()
+	return &ipValue, device, &source
+}
+
+func loginRequestIP(r *http.Request, trustedPeer netip.Addr, mode historyProxyMode) (netip.Addr, string) {
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		peer = host
+	}
+	peerIP, err := netip.ParseAddr(peer)
+	if err != nil {
+		return netip.Addr{}, ""
+	}
+	if !trustedPeer.IsValid() || peerIP.Unmap() != trustedPeer {
+		if peerIP.IsGlobalUnicast() && !peerIP.IsPrivate() {
+			return peerIP, "direct_socket"
+		}
+		return netip.Addr{}, ""
+	}
+
+	if mode == historyProxyCloudflareTunnel {
+		// The QA Nginx listener shared with cloudflared sets this header.
+		// The published smoke-test listener removes it.
+		return cloudflareVisitorIP(r.Header.Get("X-Auth-CF-Tunnel-IP")), loginIPSourceCloudflareTunnel
+	}
+	// The public Nginx vhost overwrites X-Real-IP with its socket peer.
+	realIP, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-IP")))
+	if err != nil || realIP.Zone() != "" || realIP.IsUnspecified() || realIP.IsMulticast() {
+		return netip.Addr{}, ""
+	}
+	if isCloudflareAddress(realIP) {
+		return cloudflareVisitorIP(r.Header.Get("CF-Connecting-IP")), "cloudflare"
+	}
+	if mode == historyProxyDirectNginx {
+		return realIP, loginIPSourceNginxDirect
+	}
+	return realIP, "nginx_remote_addr"
+}
+
+func cloudflareVisitorIP(value string) netip.Addr {
+	ip, err := netip.ParseAddr(strings.TrimSpace(value))
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || isCloudflarePseudoIPv4(ip) {
+		return netip.Addr{}
+	}
+	return ip
 }
 
 func cleanHistoryText(value string, maxRunes int) string {

@@ -270,7 +270,7 @@ func (a *app) sourceRateLimited(ctx context.Context, key string) (bool, error) {
 }
 
 func (a *app) authSourceLimited(r *http.Request, prefix string) (bool, error) {
-	visitor, _, _ := loginRequestEvidence(r, a.historyTrustedProxyPeer, a.historyDirectNginx)
+	visitor, _, _ := loginRequestEvidence(r, a.historyTrustedProxyPeer, a.historyProxyMode)
 	ip := ""
 	if visitor != nil {
 		ip = *visitor
