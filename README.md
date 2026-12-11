@@ -155,7 +155,9 @@ native アプリの実装はこのリポジトリにありません。本番ク�
 - `compose.stage.yaml`: 内部 Docker ネットワークで検証します。ホストのポートは公開せず、`AUTH_MIGRATION_READY=0` に固定します。
 - `compose.prod.yaml`: API を `127.0.0.1:3070` で Nginx に接続します。UI は R2 で配信し、Go イメージは API のみを提供します。
 
-両 Compose は `.env.production` からサービス設定を読みます。本番 Compose の `AUTH_IMAGE_TAG`、`AUTH_MIGRATION_READY`、`AUTH_SECURITY_STEP_UP_REQUIRED` は Compose 用 `.env` またはシェル環境で指定します。本番モードでは `AUTH_MIGRATION_READY=1` を明示するまで認証・OAuth・内部同期 API は503となり、health と OAuth メタデータは利用できます。
+既設の構成では、両 Compose が `.env.production` からサービス設定を読みます。新規プロビジョニングで作られる `.env.production.age` を使う場合は、`python3 scripts/auth_env.py .env.production -- docker compose -f compose.stage.yaml up -d --wait` のように実行します。本番配備スクリプトは暗号化済みの設定を自動で使用します。鍵の準備は[本番移行手順](docs/production-migration.md#プロビジョニング用の暗号鍵)を参照してください。
+
+本番 Compose の `AUTH_IMAGE_TAG`、`AUTH_MIGRATION_READY`、`AUTH_SECURITY_STEP_UP_REQUIRED` は Compose 用 `.env` またはシェル環境で指定します。本番モードでは `AUTH_MIGRATION_READY=1` を明示するまで認証・OAuth・内部同期 API は503となり、health と OAuth メタデータは利用できます。
 
 ### 検証済み事項と残る条件
 

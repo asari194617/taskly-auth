@@ -9,6 +9,8 @@ import subprocess
 import sys
 import urllib.request
 
+from auth_env import environment_file
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env.backup"
@@ -16,9 +18,10 @@ PRODUCTION_ENV = ROOT / ".env.production"
 
 
 def webhook_url() -> str:
-    for line in PRODUCTION_ENV.read_text(encoding="utf-8").splitlines():
-        if line.startswith("DISCORD_WEBHOOK_URL="):
-            return line.split("=", 1)[1]
+    with environment_file(PRODUCTION_ENV) as env_path:
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("DISCORD_WEBHOOK_URL="):
+                return line.split("=", 1)[1]
     return ""
 
 
@@ -33,23 +36,20 @@ def alert_failure() -> None:
         )
         with urllib.request.urlopen(request, timeout=5):
             pass
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         print("Discord backup failure alert could not be delivered", file=sys.stderr)
 
 
 def main() -> int:
-    if not ENV_FILE.is_file() or ENV_FILE.stat().st_mode & 0o077:
-        alert_failure()
-        print("private auth backup environment missing or permissions too broad", file=sys.stderr)
-        return 1
     try:
-        result = subprocess.run([
-            "docker", "exec", "--env-file", str(ENV_FILE),
-            "taskly-airflow-scheduler", "/opt/airflow/bin/backup-mysql",
-        ], cwd=ROOT, check=False)
-    except OSError:
+        with environment_file(ENV_FILE) as env_path:
+            result = subprocess.run([
+                "docker", "exec", "--env-file", str(env_path),
+                "taskly-airflow-scheduler", "/opt/airflow/bin/backup-mysql",
+            ], cwd=ROOT, check=False)
+    except (OSError, RuntimeError) as error:
         alert_failure()
-        print("auth database backup could not start", file=sys.stderr)
+        print(f"auth database backup could not start: {error}", file=sys.stderr)
         return 1
     if result.returncode:
         alert_failure()

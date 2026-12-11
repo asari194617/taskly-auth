@@ -25,6 +25,7 @@ jobs:
           cache: true
       - run: go test ./...
       - run: go vet ./...
+      - run: sudo apt-get update && sudo apt-get install -y age
       - run: python3 -m unittest discover -s scripts
   ui:
     runs-on: ubuntu-latest
