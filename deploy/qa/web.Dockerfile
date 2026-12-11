@@ -1,6 +1,6 @@
 FROM scratch AS emulator
 ARG TARGETARCH
-ADD https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_${TARGETARCH}.deb /aws-emulator.deb
+ADD --chmod=0444 https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_${TARGETARCH}.deb /aws-emulator.deb
 
 FROM node:26.15.0-bookworm AS build
 WORKDIR /app
