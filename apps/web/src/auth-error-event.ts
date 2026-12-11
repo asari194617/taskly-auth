@@ -1,9 +1,9 @@
 import type { ErrorEvent } from "@sentry/browser";
 
-export const authErrorOperations = ["passkey.support", "passkey.begin", "passkey.credential", "passkey.finish", "login.submit", "email-code.send", "api.network", "api.server"] as const;
+export const authErrorOperations = ["passkey.support", "passkey.begin", "passkey.credential", "passkey.finish", "login.submit", "email-code.send", "api.network", "api.server", "qa.test"] as const;
 export type AuthErrorOperation = typeof authErrorOperations[number];
 const errorNames = ["Error", "TypeError", "SyntaxError", "RangeError", "NotAllowedError", "NotSupportedError", "SecurityError", "InvalidStateError", "AbortError", "TimeoutError", "NetworkError", "UnknownError", "HttpError", "Unavailable"];
-const pages = ["/login", "/password", "/mail-code", "/mfa", "/security", "/profile", "/passkeys", "/login-history", "/logout"];
+const pages = ["/qa/sentry", "/login", "/password", "/mail-code", "/mfa", "/security", "/profile", "/passkeys", "/login-history", "/logout"];
 const endpoints = ["/auth/login", "/auth/login/step", "/auth/request-code", "/auth/passkey/begin", "/auth/passkey/finish", "/auth/security/step-up/status", "/auth/security/step-up/request-code", "/auth/security/step-up/verify", "/auth/logout", "/auth/profile", "/auth/login-history", "/auth/login-history/export"];
 
 export interface AuthErrorDetails { endpoint?: string; status?: number }

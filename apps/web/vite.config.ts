@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   server: { allowedHosts: ["local.auth.taskly.iy0306.com"], strictPort: true },
   plugins: [{
     name: "extensionless-auth-pages",
@@ -20,6 +20,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: resolve(__dirname, "index.html"),
+        ...(mode === "qa" ? { qaSentry: resolve(__dirname, "qa-sentry.html") } : {}),
         login: resolve(__dirname, "login.html"),
         password: resolve(__dirname, "password.html"),
         mailCode: resolve(__dirname, "mail-code.html"),
@@ -33,4 +34,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
