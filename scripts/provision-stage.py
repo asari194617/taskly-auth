@@ -15,6 +15,8 @@ import secrets
 import subprocess
 import sys
 
+from auth_env import check_new_env, write_encrypted_env
+
 
 DATABASE = "taskly_auth"
 DB_USER = "taskly_auth"
@@ -57,8 +59,7 @@ def inherited_environment() -> dict[str, str]:
 def main() -> None:
     os.umask(0o077)
     env_path = Path(".env.production")
-    if env_path.exists():
-        raise RuntimeError("environment already exists; refusing to overwrite")
+    check_new_env(env_path)
     subprocess.run(["docker", "network", "inspect", "infra_default"],
                    stdout=subprocess.DEVNULL, check=True)
     if mysql("SHOW DATABASES LIKE 'taskly_auth';"):
@@ -86,11 +87,7 @@ def main() -> None:
         **inherited,
     }
 
-    # Keep secrets out of process arguments, terminal output, and source control.
-    with env_path.open("x", encoding="utf-8") as handle:
-        os.chmod(env_path, 0o600)
-        for key, value in variables.items():
-            handle.write(f"{key}={value}\n")
+    write_encrypted_env(env_path, variables)
 
     mysql(f"CREATE DATABASE `{DATABASE}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
     # Preserve the exact production column layout for the later row-by-row
@@ -100,7 +97,7 @@ def main() -> None:
         f"CREATE USER '{DB_USER}'@'%' IDENTIFIED BY '{password}';\n"
         f"GRANT ALL PRIVILEGES ON `{DATABASE}`.* TO '{DB_USER}'@'%';"
     )
-    print("empty auth database, dedicated DB user, and private environment created")
+    print("empty auth database, dedicated DB user, and encrypted environment created")
     print("existing Taskly data was not copied or changed")
 
 

@@ -9,6 +9,8 @@ import secrets
 import subprocess
 import sys
 
+from auth_env import check_new_env, environment_file, write_encrypted_env
+
 
 SOURCE_TABLES = (
     "users", "totp_secrets", "recovery_codes", "passkeys",
@@ -33,8 +35,7 @@ def mysql(sql: str) -> str:
 def main() -> None:
     os.umask(0o077)
     env_path = Path(".env.rehearsal")
-    if env_path.exists():
-        raise RuntimeError("rehearsal environment already exists")
+    check_new_env(env_path)
     if mysql("SHOW DATABASES LIKE 'taskly_auth_rehearsal';"):
         raise RuntimeError("rehearsal database already exists")
     if mysql("SELECT User FROM mysql.user WHERE User='taskly_auth_rehearsal';"):
@@ -53,19 +54,21 @@ def main() -> None:
     password = secrets.token_hex(32)
     source = f"{DB_USER}:{password}@tcp(infra-db-1:3306)/taskly?parseTime=false&charset=utf8mb4&loc=UTC"
     target = f"{DB_USER}:{password}@tcp(infra-db-1:3306)/{DATABASE}?parseTime=false&charset=utf8mb4&loc=UTC"
-    current = dict(
-        line.split("=", 1)
-        for line in Path(".env.production").read_text(encoding="utf-8").splitlines()
-        if "=" in line
-    )
+    with environment_file(Path(".env.production")) as production_env:
+        current = dict(
+            line.split("=", 1)
+            for line in production_env.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
     webhook = current.get("DISCORD_WEBHOOK_URL", "")
     if "\n" in webhook or "\r" in webhook:
         raise RuntimeError("Discord URL contains a newline")
-    with env_path.open("x", encoding="utf-8") as handle:
-        os.chmod(env_path, 0o600)
-        handle.write(f"SOURCE_DSN={source}\nTARGET_DSN={target}\n")
-        handle.write("AUTH_MIGRATION_MODE=snapshot\n")
-        handle.write(f"DISCORD_WEBHOOK_URL={webhook}\n")
+    write_encrypted_env(env_path, {
+        "SOURCE_DSN": source,
+        "TARGET_DSN": target,
+        "AUTH_MIGRATION_MODE": "snapshot",
+        "DISCORD_WEBHOOK_URL": webhook,
+    })
 
     mysql(f"CREATE DATABASE `{DATABASE}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
     grants = [

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/*.test.mjs",
     "build": "vite build && node scripts/prepare-r2.mjs",
+    "build:qa": "vite build --mode qa && node scripts/prepare-r2.mjs",
     "deploy:r2": "node scripts/deploy-r2.mjs"
   },
   "devDependencies": {

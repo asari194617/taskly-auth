@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
 import sys
 from urllib import error, parse, request
+
+from auth_env import encrypted_path, environment_file
 
 
 AUTH_FLAGS = (
@@ -147,14 +150,21 @@ def main() -> int:
     args = parser.parse_args()
     checks = Checks()
 
-    for label, path in (("auth environment", args.auth_env), ("Taskly environment", args.taskly_env)):
+    encrypted_auth_env = encrypted_path(args.auth_env)
+    auth_env_path = encrypted_auth_env if os.path.lexists(encrypted_auth_env) else args.auth_env
+    for label, path in (("auth environment", auth_env_path), ("Taskly environment", args.taskly_env)):
         checks.check(path.is_file(), f"{label} exists")
         if path.is_file():
             checks.check(stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, f"{label} is private")
     if checks.failures:
         return 1
 
-    auth_env = read_env(args.auth_env)
+    try:
+        with environment_file(args.auth_env) as env_path:
+            auth_env = read_env(env_path)
+    except (OSError, RuntimeError, ValueError):
+        checks.check(False, "auth environment can be read")
+        return 1
     taskly_env = read_env(args.taskly_env)
     env_failures = validate_prepared_env(auth_env, taskly_env)
     for failure in env_failures:

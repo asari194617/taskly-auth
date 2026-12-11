@@ -41,6 +41,7 @@ class Client(BaseHTTPRequestHandler):
                       '<p>テスト用 OAuth クライアントから認証を開始します。</p>'
                       '<p>テストアカウント <code><!--email_off-->qa-login@nagaoka-ct.ac.jp<!--/email_off--></code></p>'
                       '<p><a class="primary" href="/qa/start">ログインを開始</a></p>'
+                      '<p><a href="/qa/sentry">Sentry の送信をテスト</a></p>'
                       f'<p><a href="{escape(MAIL_ORIGIN)}" target="_blank" rel="noopener">メールキャッチャーを開く</a></p>')
         elif target.path == "/qa/start":
             self.start()

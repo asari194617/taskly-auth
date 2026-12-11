@@ -2,6 +2,8 @@
 
 認証 UI は既存 Taskly の Sentry プロジェクトへ、`component:auth-ui` を付けて手動でエラーイベントを送る。UI の公開 DSN は `production-ui` environment の `VITE_SENTRY_DSN`、環境は `production`、release は `taskly-auth-ui@<commit SHA>`。ブラウザーへ公開する値に Sentry auth token や secret key を使わない。
 
+共有 QA の送信先とテスト手順は [認証 QA](qa.md#sentry-の送信テスト) を参照する。
+
 ## 収集対象
 
 - パスキーの利用可否確認、開始、端末認証、完了の失敗（`auth.operation:passkey.*`）。
