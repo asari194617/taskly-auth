@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Provision a read-only auth DB backup account and a private Docker env file.
+"""Provision a read-only auth DB backup account and encrypted settings.
 
 Run once on the Taskly production host from /home/ubuntu/taskly-auth. The
 existing Airflow container supplies the age recipient and FTPS credentials;
@@ -14,6 +14,8 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+
+from auth_env import check_new_env, write_encrypted_env
 
 
 DATABASE = "taskly_auth"
@@ -48,8 +50,7 @@ def airflow_environment() -> dict[str, str]:
 
 def main() -> None:
     os.umask(0o077)
-    if ENV_FILE.exists():
-        raise RuntimeError("backup environment already exists; refusing to overwrite")
+    check_new_env(ENV_FILE)
     if not mysql(f"SHOW DATABASES LIKE '{DATABASE}';"):
         raise RuntimeError("auth database does not exist")
     if mysql(f"SELECT User FROM mysql.user WHERE User='{USER}';"):
@@ -75,21 +76,12 @@ def main() -> None:
         "BACKUP_DIR": "/opt/airflow/backups/taskly-auth",
         "FTP_DIR": ftp_parent + "/taskly-auth",
     }
-    temporary = ENV_FILE.with_suffix(".backup.tmp")
-    with temporary.open("x", encoding="utf-8") as handle:
-        os.chmod(temporary, 0o600)
-        for key, value in values.items():
-            handle.write(f"{key}={value}\n")
-    try:
-        mysql(
-            f"CREATE USER '{USER}'@'%' IDENTIFIED BY '{password}';\n"
-            f"GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON `{DATABASE}`.* TO '{USER}'@'%';"
-        )
-        temporary.replace(ENV_FILE)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
-    print("auth backup account and mode 0600 environment created")
+    write_encrypted_env(ENV_FILE, values)
+    mysql(
+        f"CREATE USER '{USER}'@'%' IDENTIFIED BY '{password}';\n"
+        f"GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON `{DATABASE}`.* TO '{USER}'@'%';"
+    )
+    print("auth backup account and encrypted environment created")
 
 
 if __name__ == "__main__":

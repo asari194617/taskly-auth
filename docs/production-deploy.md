@@ -11,6 +11,6 @@
 ## SSH の初期設定と更新
 
 - `production-api` environment の配備ブランチには `main` のみを許可する。`PROD_HOST`、`PROD_USER`、専用鍵の `PROD_SSH_KEY`、別経路で確認した Ed25519 ホスト公開鍵の `PROD_SSH_HOST_KEY` を登録する。
-- 本番ホストの `/home/ubuntu/taskly-auth/scripts/deploy-production.py` にレビュー済みのスクリプトを実行可能な状態で配置する。ホスト側のスクリプトと Compose 設定を変更するときは管理用 SSH 接続から更新する。
+- 本番ホストの `/home/ubuntu/taskly-auth/scripts/deploy-production.py` にレビュー済みのスクリプトを実行可能な状態で配置する。ホスト側のスクリプトと Compose 設定を変更するときは、管理用 SSH 接続から `scripts/auth_env.py` も併せて配置する。`.env.production.age` を使用する場合は実行ユーザーに環境設定用の復号鍵を用意する。[暗号鍵の準備](production-migration.md#プロビジョニング用の暗号鍵)
 - 公開鍵をデプロイ用ユーザーの `authorized_keys` に登録する際は、`restrict,command="/home/ubuntu/taskly-auth/scripts/deploy-production.py"` を付ける。この接続は `status` と `deploy <commit SHA> <SHA-256>` を受け付ける。本番 API の接続確認には `status` を使う。
 - UI は `production-ui` environment に登録済みの R2 設定で配信する。[R2 の配信仕様](static-ui-r2.md)を参照。

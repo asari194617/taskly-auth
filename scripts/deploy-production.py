@@ -17,6 +17,8 @@ import tempfile
 import time
 import urllib.request
 
+from auth_env import environment_file
+
 WORKDIR = Path(__file__).resolve().parents[1]
 CONTAINER = "taskly-auth-auth-1"
 IMAGE = "ghcr.io/asari194617/taskly-auth"
@@ -108,11 +110,12 @@ def update_pin(path, previous, revision):
 
 
 def compose_up(revision):
-    subprocess.run(
-        COMPOSE + ["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "60", "auth"],
-        env={**os.environ, "AUTH_IMAGE_TAG": revision},
-        check=True,
-    )
+    with environment_file(Path(".env.production")) as env_path:
+        subprocess.run(
+            COMPOSE + ["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "60", "auth"],
+            env={**os.environ, "AUTH_IMAGE_TAG": revision, "AUTH_ENV_FILE": str(env_path)},
+            check=True,
+        )
 
 
 def probe(url, data=None):
@@ -211,6 +214,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError, ReleaseError) as error:
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError, RuntimeError, ReleaseError) as error:
         print(f"Production deploy failed: {error}", file=sys.stderr)
         sys.exit(1)

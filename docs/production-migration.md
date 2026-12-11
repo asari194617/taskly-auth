@@ -47,15 +47,29 @@ API は `issuer` が `https://taskly-auth-api.iy0306.com` の JSON、UI は認�
 
 本番 OAuth 設定値は `AUTH_ISSUER=https://taskly-auth-api.iy0306.com`、`AUTH_UI_URL=https://auth.taskly.iy0306.com`、`OAUTH_REDIRECT_URI=https://api.taskly.iy0306.com/auth/oauth/callback`、`OAUTH_LOGIN_START_URI=https://taskly.iy0306.com/login`、Taskly 側の `WEB_PUBLIC_URL=https://taskly.iy0306.com` です。WebAuthn は `WEBAUTHN_RP_ID=taskly.iy0306.com` を維持し、検証 origin に `AUTH_UI_URL` の値を正確に使用します。Taskly 側の本番環境設定は現行のリポジトリ直下 `.env.production` を暗号化してデプロイする方式であり、`apps/server/.env.production` ではありません。
 
+## プロビジョニング用の暗号鍵
+
+Linux の配備ホストに `age` と `age-keygen` を用意します。Auth の配備とバックアップを実行するユーザーで、一度だけ環境設定専用の鍵を作ります。
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/taskly-auth"
+age-keygen -o "$HOME/.config/taskly-auth/env.age-key"
+```
+
+復号鍵は暗号化済みファイルと分けて保管し、復旧用にも確保します。別のパスの鍵を使う場合は `TASKLY_AUTH_AGE_IDENTITY` にその絶対パスを設定します。鍵ファイルは mode 0600 にします。`sudo` で事前検査を行う場合も、`sudo env TASKLY_AUTH_AGE_IDENTITY=/path/to/env.age-key python3 scripts/check_release_readiness.py` のように同じ鍵を指定します。
+
+新規プロビジョニングでは `.env.production.age`、`.env.rehearsal.age`、`.env.backup.age` を作成します。実行時は暗号化済みの設定を優先し、Linux のメモリ上で復号します。既設の mode 0600 の `.env.production`、`.env.rehearsal`、`.env.backup` も読み込めます。DB 作成や権限付与に失敗した場合は暗号化済みの設定を残します。MySQL の DDL は途中まで適用されることがあるため、再実行前に対象の DB、ユーザー、権限の作成状況を確認します。
+
 ## 公開前のホスト内検証
 
-`scripts/provision-stage.py` は本番ホストで一度だけ実行し、`taskly_auth` database、同 database にだけ権限を持つ専用ユーザー、mode 0600 の `.env.production` を作ります。`users` テーブルは元DBの構造だけを `CREATE TABLE LIKE` で複製します。既存 Taskly コンテナから TOTP 鍵、SMTP 設定、Discord webhook をプロセス内で引き継ぎ、値を標準出力や Git に出しません。既存の `taskly` database とユーザー行は変更せず、認証行はこの段階ではコピーしません。既存の認証 DB や環境ファイルがあれば実行を拒否します。
+`scripts/provision-stage.py` は本番ホストで一度だけ実行し、`taskly_auth` database、同 database にだけ権限を持つ専用ユーザー、mode 0600 の `.env.production.age` を作ります。`users` テーブルは元DBの構造だけを `CREATE TABLE LIKE` で複製します。既存 Taskly コンテナから TOTP 鍵、SMTP 設定、Discord webhook をプロセス内で引き継ぎ、値を標準出力や Git に出しません。既存の `taskly` database とユーザー行は変更せず、認証行はこの段階ではコピーしません。既存の認証 DB や環境ファイルがあれば実行を拒否します。
 
 `compose.stage.yaml` は GitHub Actions で作成したコミット SHA 固定のイメージを内部 Docker ネットワークだけで動かします。手動実行した workflow は同じイメージを 3 日間の Actions 成果物として保存します。これを `gh run download`、SSH 転送、`docker load` で本番ホストに入れます。ホストのポートを公開しないため Nginx は 503 のままです。内部の DB 接続、OAuth メタデータ、Discord 通知を検証した後に限り、移行と書き込み所有権の切り替えに進みます。`AUTH_MIGRATION_READY=0` のまま `compose.prod.yaml` に接続して health と OAuth メタデータを公開することはできます。認証を有効化する前に下記の全ゲートを満たす必要があります。
 
 ## 事前確認
 
-1. 本番の暗号鍵 `TOTP_ENC_KEY`、SMTP 設定、Discord webhook を既存の暗号化された本番環境設定から認証サービスの `.env.production` に安全に移します。ログや Git に値を出しません。
+1. 本番の暗号鍵 `TOTP_ENC_KEY`、SMTP 設定、Discord webhook を既存の本番環境から認証サービスの環境設定に引き継ぎます。ログや Git に値を出しません。
 2. `OAUTH_CLIENT_SECRET` と専用 DB パスワードを新規に作成します。Taskly API と認証サービスのクライアント秘密だけを一致させます。
 3. source `taskly` と target `taskly_auth` をバックアップします。既存バックアップの復元テストを実施します。
 4. 新 DB と専用ユーザーを作成します。`taskly_auth` への権限だけを付与します。Taskly の既存 DB ユーザーに認証 DB の権限を付与しません。
@@ -63,7 +77,7 @@ API は `issuer` が `https://taskly-auth-api.iy0306.com` の JSON、UI は認�
 
 現行の Taskly Airflow `backup_mysql` は `MYSQL_DATABASE=taskly` のみを dump し、`taskly_auth` を含みません。認証 DB へ実ユーザーをコピーする前に、認証 DB 専用の暗号化された定期バックアップを構成し、別の MySQL 8.4 環境で SQL を最後まで復元してユーザー件数と OAuth テーブルを照合してください。ファイルの復号や gzip 検査だけでは復元可能とは判定しません。
 
-`scripts/provision-backup.py` は本番ホストで `taskly_auth` への `SELECT, SHOW VIEW, EVENT, TRIGGER` 権限を持つ backup ユーザーと mode 0600 の `.env.backup` を一度だけ作る。既存 Airflow コンテナの MySQL 8.4 `mysqldump`、age recipient、FTPS 資格情報を再利用し、`scripts/run-backup.py` は認証 DB を `/opt/airflow/backups/taskly-auth` へ暗号化してから、既存の非公開 FTPS ディレクトリ内の `taskly-auth` サブディレクトリへ転送・ハッシュ照合する。既存アプリ DB と認証 DB のバックアップ保持・削除を分離するため、両ディレクトリを混ぜない。失敗時は認証サービス用 Discord webhook へ秘密値を含めず通知する。初回手動バックアップが成功した後、ホストの `ubuntu` ユーザーの cron に毎日 03:30 JST の `python3 /home/ubuntu/taskly-auth/scripts/run-backup.py` を登録する。Airflow コンテナが停止している場合はジョブが失敗して通知されるため、復旧後に再実行する。
+`scripts/provision-backup.py` は本番ホストで `taskly_auth` への `SELECT, SHOW VIEW, EVENT, TRIGGER` 権限を持つ backup ユーザーと mode 0600 の `.env.backup.age` を一度だけ作る。既存 Airflow コンテナの MySQL 8.4 `mysqldump`、age recipient、FTPS 資格情報を再利用し、`scripts/run-backup.py` は認証 DB を `/opt/airflow/backups/taskly-auth` へ暗号化してから、既存の非公開 FTPS ディレクトリ内の `taskly-auth` サブディレクトリへ転送・ハッシュ照合する。既存アプリ DB と認証 DB のバックアップ保持・削除を分離するため、両ディレクトリを混ぜない。失敗時は認証サービス用 Discord webhook へ秘密値を含めず通知する。初回手動バックアップが成功した後、ホストの `ubuntu` ユーザーの cron に毎日 03:30 JST の `python3 /home/ubuntu/taskly-auth/scripts/run-backup.py` を登録する。Airflow コンテナが停止している場合はジョブが失敗して通知されるため、復旧後に再実行する。
 
 実ユーザーの移行後も、別環境で認証 DB を復元し、件数を照合する。
 
@@ -75,7 +89,7 @@ API は `issuer` が `https://taskly-auth-api.iy0306.com` の JSON、UI は認�
 
 稼働中に手順を試す場合は、**本番切り替え先とは別の空DB**を用意して `AUTH_MIGRATION_MODE=snapshot migrate-auth` を実行します。元DBの `REPEATABLE READ` 読み取り専用トランザクションから一貫したスナップショットをコピーし、ログにも「切り替え不可」と記録します。元サービスの書き込みは止めません。この DB は検証用であり、新しいユーザー更新を含む正本にはなりません。
 
-本番ホストでは `scripts/provision-rehearsal.py` を一度だけ実行して `taskly_auth_rehearsal` と専用ユーザーを作ります。このユーザーは元DBの上記7テーブルに `SELECT` 権限だけを持ち、検証DBにだけ書き込めます。mode 0600 の `.env.rehearsal` を使い、内部ネットワークで移行イメージを実行します。検証DBを本番認証サービスの `AUTH_DSN` に指定してはいけません。
+本番ホストでは `scripts/provision-rehearsal.py` を一度だけ実行して `taskly_auth_rehearsal` と専用ユーザーを作ります。このユーザーは元DBの上記7テーブルに `SELECT` 権限だけを持ち、検証DBにだけ書き込めます。mode 0600 の `.env.rehearsal.age` を使い、内部ネットワークで移行イメージを実行します。検証DBを本番認証サービスの `AUTH_DSN` に指定してはいけません。
 
 コピー後の差分確認には `AUTH_MIGRATION_MODE=verify` を使います。ソースとターゲットの7テーブルをそれぞれ読み取り専用の一貫したスナップショットで照合し、件数または行ハッシュが異なれば非ゼロで終了してDiscordへ通知します。DBには書き込みません。二つのスナップショットは同時点の原子的な取得ではないため、一致しても本番切り替えの承認にはなりません。差分がある検証DBへ上書きせず、新しい空の検証DBでコピーをやり直します。
 
@@ -83,11 +97,13 @@ API は `issuer` が `https://taskly-auth-api.iy0306.com` の JSON、UI は認�
 
 ```sh
 python3 scripts/provision-rehearsal.py
-docker run --rm --read-only --network infra_default \
-  --env-file .env.rehearsal --entrypoint /usr/local/bin/migrate-auth \
+python3 scripts/auth_env.py .env.rehearsal -- \
+  docker run --rm --read-only --network infra_default \
+  --env-file '{env_file}' --entrypoint /usr/local/bin/migrate-auth \
   ghcr.io/asari194617/taskly-auth:<verified-commit-sha>
-docker run --rm --read-only --network infra_default \
-  --env-file .env.rehearsal -e AUTH_MIGRATION_MODE=verify \
+python3 scripts/auth_env.py .env.rehearsal -- \
+  docker run --rm --read-only --network infra_default \
+  --env-file '{env_file}' -e AUTH_MIGRATION_MODE=verify \
   --entrypoint /usr/local/bin/migrate-auth \
   ghcr.io/asari194617/taskly-auth:<verified-commit-sha>
 ```
