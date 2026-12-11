@@ -81,13 +81,13 @@ npm --prefix apps/web run dev
 VITE_AUTH_API_URL=https://taskly-auth-api.iy0306.com npm --prefix apps/web run build
 ```
 
-ビルド検査では、上記9ページの拡張子なしオブジェクト、ハッシュ付きアセット、API URL が揃い、secret に見える環境変数が参照されていないことを確認する。
+ビルド検査では、表にある10ページの拡張子なしオブジェクト、ハッシュ付きアセット、API URL が揃い、secret に見える環境変数が参照されていないことを確認する。
 
 ## R2 と Cloudflare の初回設定
 
 1. `auth.taskly.iy0306.com` を管理している Cloudflare account に非公開 bucket `taskly-auth-ui` を作成する。
 2. bucket の公開開発用 `r2.dev` URL は無効のままにする。
-3. bucket の Settings > Custom Domains で `auth.taskly.iy0306.com` を接続する。Cloudflare が管理する DNS レコードへ切り替わるため、現在 `133.242.49.12` を向いている同名の A レコードはこの操作時に置き換える。
+3. bucket の Settings > Custom Domains で `auth.taskly.iy0306.com` を接続する。既存の同名 DNS レコードがある場合は、初回接続時に Cloudflare が管理する R2 向けレコードへ切り替える。
 4. `/` から `/login` への 302 Single Redirect を作る。式は host が `auth.taskly.iy0306.com` かつ path が `/` の場合だけに限定する。
 5. `taskly-auth-api.iy0306.com` の DNS、Nginx、証明書は変更しない。
 
@@ -103,20 +103,21 @@ Repository environment `production-ui` に次を登録する。
 | secret | `R2_ACCESS_KEY_ID` | 対象 bucket 限定 R2 access key ID |
 | secret | `R2_SECRET_ACCESS_KEY` | 対応する secret access key |
 | variable | `R2_BUCKET` | `taskly-auth-ui` |
+| variable | `VITE_SENTRY_DSN` | 認証 UI 向けの公開 DSN |
 
-`deploy-ui-r2.yml` は `build.yml` から呼び出し、同じリビジョンの本番 API を検証した後に UI を配信する。次の順に処理する。
+`deploy-ui-r2.yml` は `build.yml` から呼び出し、同じリビジョンの本番 API を検証した後に UI を配信する。
 
-`production-ui` environment のデプロイブランチは `main` のみ許可する。ワークフローの deploy job も `refs/heads/main` 以外では実行しない。`main` は PR、`test`・`ui`・`oauth-smoke`・`mcp-oauth-integration` の成功を必須にし、管理者にも適用する。通常の更新は PR のマージ後に自動デプロイされる。手動で再実行するときも、保護された `main` で `build` の `deploy_production` を有効にする。ロールバックは直前の安定版を `main` に戻す PR を同じチェックで通してマージする。[本番配備の詳細](production-deploy.md)を参照。
+`production-ui` environment のデプロイブランチは `main` のみ許可する。ワークフローの deploy job も `refs/heads/main` 以外では実行しない。`main` の必須チェックは `auth-branch-source`、`auth-branch-flow/main`、`qa-smoke`。本番イメージの作成は `test`、`ui`、`oauth-smoke`、`mcp-oauth-integration`、`qa-smoke` がすべて成功した後に実行する。通常の更新は PR のマージ後に自動デプロイされる。手動で再実行するときも、保護された `main` で `build` の `deploy_production` を有効にする。ロールバックは直前の安定版を `main` に戻す PR を同じチェックで通してマージする。[本番配備の詳細](production-deploy.md)を参照。
 
 1. lockfile を使って依存を再現する。
-2. UI の test と build を実行する。
+2. UI の型検査とテストを実行する。公開 Sentry DSN が設定されていることを確認してビルドする。
 3. S3 互換 endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` に成果物を upload する。
 4. `assets/` を先に upload し、その後 HTML と拡張子なしページを upload する。
 5. upload がすべて成功した後、成果物にない古い object を削除する。
 
 同じ environment へのデプロイは concurrency group で直列化する。ページは `Cache-Control: no-cache` と `Content-Type: text/html; charset=utf-8`、ハッシュ付きアセットは `Cache-Control: public, max-age=31536000, immutable` と適切な MIME type を設定する。
 
-Pull Request では UI の test と build までを実行し、R2 へは書き込まない。production environment の secret は Pull Request workflow へ渡さない。
+PR の `ui` ジョブでは型検査・テスト・ビルドを実行する。本番 R2 への書き込みは本番配備ジョブに限る。PR の `qa-smoke` は隔離した S3 互換ストレージで配備手順を検証する。[認証 QA](qa.md)を参照。
 
 ### 初回デプロイ実績 (2026-09-25)
 
