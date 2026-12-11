@@ -13,7 +13,7 @@
     "deploy:r2": "node scripts/deploy-r2.mjs"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1185.0",
+    "@aws-sdk/client-s3": "^3.1186.0",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -21,9 +21,9 @@
     "vite": "^8.4.1"
   },
   "dependencies": {
-    "@charcoal-ui/react": "^6.3.0",
-    "@charcoal-ui/theme": "^6.3.0",
-    "@sentry/browser": "^11.23.0",
+    "@charcoal-ui/react": "^6.4.1",
+    "@charcoal-ui/theme": "^6.4.1",
+    "@sentry/browser": "^11.24.0",
     "react": "^19.3.1",
     "react-aria": "^3.54.0",
     "react-dom": "^19.3.1",
