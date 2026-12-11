@@ -8,6 +8,12 @@
 
 両方のサイトに Cloudflare Access がかかる。QA の MySQL と Mailpit は専用ボリュームを使用し、Auth が送信するメールは Mailpit 内に留まる。メールの保存上限は 24 時間、100 件。Taskly や企業ガイダンスへの連携は使わない。`qa-smoke@nagaoka-ct.ac.jp` は自動検証専用。
 
+## Sentry の送信テスト
+
+[QA の Sentry テスト画面](https://taskly-auth-qa.iy0306.com/qa/sentry) で「テストイベントを送信」を選ぶ。画面のイベント ID を Sentry で検索し、`environment:qa`、`component:auth-ui`、`auth.operation:qa.test`、`release:taskly-auth-ui@<commit SHA>` を確認する。失敗が表示された場合は、ブラウザーの開発者ツールで Sentry の ingest リクエストと CSP の `connect-src` を確認する。
+
+共有 QA では `/etc/taskly-auth-qa/qa.env` の `QA_SENTRY_DSN` にプロジェクトの公開ブラウザー DSN を設定する。値は UI のビルドに含まれる。変更は次の QA 配備時に反映される。値を設定していない環境ではテスト画面に設定状況が表示される。
+
 ## ブランチとリリース
 
 - 通常の変更は `dev` から作業ブランチを切り、PR で `dev` に取り込む。Dependabot も `dev` を使用する。
@@ -43,6 +49,8 @@ sudo journalctl -u taskly-auth-qa.service -n 80 --no-pager
 ```
 
 タイマーは約 2 分おきに `dev` を確認する。該当 SHA の push ビルドが成功したら API と静的 UI を同じ SHA からビルドし、OAuth と Mailpit のスモークが通過した SHA を `/srv/taskly-auth-qa/current` に記録する。起動や検証に失敗した場合は直前のサービスに戻す。QA の DB とメールのボリュームは維持する。DB を変更するリリースを戻す場合は、新しいスキーマで直前の API が起動できることを確認する。
+
+QA の Web イメージは、ビルド時に AWS Emulator を起動し、本番 R2 と同じアップロード、一覧取得、古いオブジェクトの削除処理を実行する。拡張子なしのページとハッシュ付きアセットを取得し、内容、Content-Type、Cache-Control を照合してから、取得したファイルを Nginx の配信元にする。Emulator は署名付き HTTPS を使い、ビルド中だけ起動する。AWS Emulator のテレメトリーは無効化している。
 
 Cloudflare Tunnel の ingress は認証 QA を `http://127.0.0.1:13667`、メールキャッチャーを `http://127.0.0.1:13668` に接続する。共有 QA の `qa.env` で `COMPOSE_PROFILES=qa-tunnel` を有効にし、トークンを `/etc/taskly-auth-qa/tunnel.token` に置く。コネクターは Web コンテナとネットワーク名前空間を共有し、認証の Tunnel 専用リスナーはその中のループバックに束縛する。旧ホストネットワークのコネクターから移行する際は、新コネクターの接続と両ホスト名の応答を確認してから旧コネクターを停止する。
 

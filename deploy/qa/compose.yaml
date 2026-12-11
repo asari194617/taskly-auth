@@ -67,6 +67,8 @@ services:
       dockerfile: ../../deploy/qa/web.Dockerfile
       args:
         QA_ORIGIN: ${QA_ORIGIN:?}
+        QA_REVISION: ${QA_REVISION:?}
+        QA_SENTRY_DSN: ${QA_SENTRY_DSN:-}
     restart: unless-stopped
     networks:
       default:

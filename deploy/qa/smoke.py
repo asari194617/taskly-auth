@@ -55,6 +55,9 @@ def latest_message():
 def main():
     assert b"/qa/start" in request("/", 200)[1]
     assert b'id="app"' in request("/login", 200)[1]
+    assert b'href="/qa/sentry"' in request("/", 200)[1]
+    assert b'id="send-sentry-test"' in request("/qa/sentry", 200)[1]
+    request("/qa-sentry.html", 404)
     request("/theme-init.js", 200)
     request("/qa/callback?iss=" + AUTH + "&state=invalid", 400)
 

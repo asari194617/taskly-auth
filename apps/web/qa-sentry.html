@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja" class="ch-token-v2">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="color-scheme" content="light dark" />
+  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/theme-init.css" />
+  <title>Sentry の送信テスト | Taskly Auth QA</title>
+  <script type="module" src="/src/qa-sentry.ts"></script>
+</head>
+<body>
+  <main>
+    <h1>Sentry の送信テスト</h1>
+    <p>Taskly 認証の QA 環境から、認証情報を含まないテストイベントを送信します。</p>
+    <button id="send-sentry-test" type="button" disabled>テストイベントを送信</button>
+    <p id="sentry-test-status" role="status"></p>
+    <p class="footer-note"><a href="/">QA ホームに戻る</a></p>
+  </main>
+</body>
+</html>
