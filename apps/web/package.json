@@ -24,7 +24,7 @@
   "dependencies": {
     "@charcoal-ui/react": "^6.4.1",
     "@charcoal-ui/theme": "^6.4.1",
-    "@sentry/browser": "^11.26.0",
+    "@sentry/browser": "^11.27.0",
     "react": "^19.3.1",
     "react-aria": "^3.54.0",
     "react-dom": "^19.3.1",
