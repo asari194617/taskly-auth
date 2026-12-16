@@ -6,7 +6,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/maxmind/mmdbwriter v1.2.0
-	github.com/oschwald/maxminddb-golang/v2 v2.9.1
+	github.com/oschwald/maxminddb-golang/v2 v2.10.0
 	github.com/pquerna/otp v1.5.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/sys v0.51.0
