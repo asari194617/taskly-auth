@@ -3,7 +3,7 @@ ARG TARGETARCH
 # Update this version and both SHA-256 digests below together.
 ADD --chmod=0444 https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.1207-1_${TARGETARCH}.deb /aws-emulator.deb
 
-FROM node:26.15.0-bookworm AS build
+FROM node:26.15.1-bookworm AS build
 WORKDIR /app
 RUN chown node:node /app
 USER node
