@@ -50,7 +50,7 @@ sudo journalctl -u taskly-auth-qa.service -n 80 --no-pager
 
 タイマーは約 2 分おきに `dev` を確認する。該当 SHA の push ビルドが成功したら API と静的 UI を同じ SHA からビルドし、OAuth と Mailpit のスモークが通過した SHA を `/srv/taskly-auth-qa/current` に記録する。起動や検証に失敗した場合は直前のサービスに戻す。QA の DB とメールのボリュームは維持する。DB を変更するリリースを戻す場合は、新しいスキーマで直前の API が起動できることを確認する。
 
-QA の Web イメージは、ビルド時に AWS Emulator を起動し、本番 R2 と同じアップロード、一覧取得、古いオブジェクトの削除処理を実行する。拡張子なしのページとハッシュ付きアセットを取得し、内容、Content-Type、Cache-Control を照合してから、取得したファイルを Nginx の配信元にする。Emulator は署名付き HTTPS を使い、ビルド中だけ起動する。AWS Emulator のテレメトリーは無効化している。
+QA の Web イメージは、ビルド時に AWS Emulator を起動し、本番 R2 と同じアップロード、一覧取得、古いオブジェクトの削除処理を実行する。拡張子なしのページとハッシュ付きアセットを取得し、内容、Content-Type、Cache-Control を照合してから、取得したファイルを Nginx の配信元にする。Emulator は署名付き HTTPS を使い、ビルド中だけ起動する。AWS Emulator のテレメトリーは無効化している。`deploy/qa/web.Dockerfile` はパッケージのバージョン（現在は 1.0.1207-1）と amd64・arm64 の SHA-256 を固定し、配備データの生成前に対象アーキテクチャーのパッケージを検証する。更新時は同じ Dockerfile のバージョンと両方の SHA-256 を合わせて更新し、QA ビルドで検証する。
 
 Cloudflare Tunnel の ingress は認証 QA を `http://127.0.0.1:13667`、メールキャッチャーを `http://127.0.0.1:13668` に接続する。共有 QA の `qa.env` で `COMPOSE_PROFILES=qa-tunnel` を有効にし、トークンを `/etc/taskly-auth-qa/tunnel.token` に置く。コネクターは Web コンテナとネットワーク名前空間を共有し、認証の Tunnel 専用リスナーはその中のループバックに束縛する。旧ホストネットワークのコネクターから移行する際は、新コネクターの接続と両ホスト名の応答を確認してから旧コネクターを停止する。
 
