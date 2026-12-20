@@ -245,7 +245,7 @@ func (a *app) introspectWithMCP(w http.ResponseWriter, r *http.Request) {
 	policy := a.resourcePolicy(client)
 	backend, isBackend := a.registrySnapshot().Backends[client]
 	if policy == nil && !isBackend {
-		if principal != a.clientID || !a.legacyLoginClient(client) || scope != "taskly:login" {
+		if principal != a.clientID || !a.legacyLoginClient(client) || scope != tasklyLoginScope {
 			inactive()
 			return
 		}

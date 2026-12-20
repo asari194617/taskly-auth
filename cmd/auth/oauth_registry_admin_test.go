@@ -84,6 +84,8 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 	}
 	view := call("GET", session, a.uiURL, nil)
 	expect(view, 200, "calendar-test-client")
+	expect(view, 200, `"scope_catalog"`)
+	expect(view, 200, tasklyMCPScope)
 	if strings.Contains(view.Body.String(), "secret_sha256") || strings.Contains(view.Body.String(), secretDigest(calendarBackendSecret)) {
 		t.Fatal("secret hash leaked")
 	}
@@ -100,6 +102,9 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 	if _, err := a.db.Exec(`UPDATE auth_sessions SET security_verified_at=UTC_TIMESTAMP() WHERE token_hash=?`, digest(session)); err != nil {
 		t.Fatal(err)
 	}
+	client.Scopes["calendar:typo"] = scopeDescription{"誤入力", "Typo"}
+	expect(call("POST", session, a.uiURL, edit), 400, "select a defined scope")
+	delete(client.Scopes, "calendar:typo")
 	expect(call("POST", session, a.uiURL, edit), 200, "Updated calendar")
 	current, err := a.registryDocument(t.Context(), nil)
 	if err != nil || current.Revision != 2 || current.Backends[calendarBackendID].SecretSHA256 != secretDigest(calendarBackendSecret) {

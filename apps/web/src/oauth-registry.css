@@ -25,15 +25,16 @@
 .registry-scope-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .registry-scope-heading h3 { margin: 0; font-size: 16px; }
 .registry-scope-note { margin: 0; font-size: 13px; color: var(--charcoal-color-text-secondary-default); }
-.registry-scope-picker { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
-.registry-scope-select { flex: 1 1 200px; min-width: 0; }
-.registry-scope-fields, .registry-scope-list { display: grid; gap: 12px; }
+.registry-scope-picker { display: grid; gap: 12px; min-width: 0; }
+.registry-scope-options { display: grid; gap: 12px; }
+.registry-scope-option { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.registry-scope-option strong { font-size: 14px; }
+.registry-scope-option small { color: var(--charcoal-color-text-secondary-default); font-size: 12px; }
+.registry-scope-list { display: grid; gap: 12px; }
 .registry-scope-card { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--charcoal-color-border-secondary); border-radius: 8px; }
 .registry-scope-card legend { max-width: 100%; padding: 0 6px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.registry-scope-labels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.registry-scope-labels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .registry-scope-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.registry-scopes > .charcoal-button { justify-self: start; }
-@media (max-width: 540px) { .registry-scope-labels { grid-template-columns: 1fr; } }
 
 .registry-scope-description { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .registry-scope-card-buttons { display: flex; flex-wrap: wrap; gap: 8px; }

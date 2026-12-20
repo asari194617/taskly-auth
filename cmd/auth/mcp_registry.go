@@ -156,7 +156,7 @@ func validText(value string, max int) bool {
 }
 
 func validResourceScope(name string) bool {
-	return name != "taskly:login" && resourceScopePattern.MatchString(name)
+	return name != tasklyLoginScope && resourceScopePattern.MatchString(name)
 }
 
 func (r resourceRegistry) validate(legacyID string, legacyPublic map[string]publicClientRegistration, production bool) error {
