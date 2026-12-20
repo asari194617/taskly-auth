@@ -1,10 +1,11 @@
-export const consentScopes = ["guidance:read", "guidance:bookmarks:write", "guidance:tasks:write", "taskly:mcp"] as const;
-export type ConsentScope = typeof consentScopes[number];
+const scopePattern = /^[A-Za-z0-9._~:/-]{1,128}$/;
+export interface ScopeDescription { ja: string; en: string }
 export interface ConsentDetails {
   client_name: string;
   redirect_uri: string;
   resource: string;
-  scopes: ConsentScope[];
+  scopes: string[];
+  scope_labels: Record<string, ScopeDescription>;
   csrf_token: string;
 }
 
@@ -33,15 +34,27 @@ export function parseConsentDetails(value: unknown, allowLoopback = false): Cons
   if (typeof input.client_name !== "string" || !input.client_name.trim() || input.client_name.length > 200 ||
     !redirect || !resource || resource.search ||
     typeof input.csrf_token !== "string" || !opaqueToken.test(input.csrf_token) ||
-    !Array.isArray(input.scopes) || input.scopes.length < 1 || input.scopes.length > consentScopes.length ||
-    (input.scopes.includes("taskly:mcp") ? input.scopes.length !== 1 : !input.scopes.includes("guidance:read")) || new Set(input.scopes).size !== input.scopes.length ||
-    input.scopes.some((scope) => !consentScopes.includes(scope as ConsentScope))) return null;
+    !Array.isArray(input.scopes) || input.scopes.length < 1 || input.scopes.length > 32 ||
+    new Set(input.scopes).size !== input.scopes.length ||
+    input.scopes.some((scope) => typeof scope !== "string" || !scopePattern.test(scope)) ||
+    !input.scope_labels || typeof input.scope_labels !== "object" || Array.isArray(input.scope_labels)) return null;
+  const labels = input.scope_labels as Record<string, unknown>;
+  if (Object.keys(labels).length !== input.scopes.length) return null;
+  const scopeLabels: Record<string, ScopeDescription> = Object.create(null);
+  for (const scope of input.scopes as string[]) {
+    const label = Object.hasOwn(labels, scope) ? labels[scope] : null;
+    if (!label || typeof label !== "object") return null;
+    const { ja, en } = label as Record<string, unknown>;
+    if (typeof ja !== "string" || !ja.trim() || Array.from(ja).length > 500 || typeof en !== "string" || !en.trim() || Array.from(en).length > 500) return null;
+    scopeLabels[scope] = { ja, en };
+  }
   return {
     client_name: input.client_name,
     redirect_uri: redirect.href,
     resource: resource.href,
     csrf_token: input.csrf_token,
-    scopes: input.scopes as ConsentScope[],
+    scopes: input.scopes as string[],
+    scope_labels: scopeLabels,
   };
 }
 

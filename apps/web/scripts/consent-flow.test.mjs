@@ -8,6 +8,11 @@ const details = {
   redirect_uri: callback,
   resource: "https://guidance.example.test/mcp",
   scopes: ["guidance:read", "guidance:bookmarks:write", "guidance:tasks:write"],
+  scope_labels: {
+    "guidance:read": { ja: "閲覧", en: "Read" },
+    "guidance:bookmarks:write": { ja: "気になる企業の変更", en: "Favorites" },
+    "guidance:tasks:write": { ja: "課題の変更", en: "Tasks" },
+  },
   csrf_token: token,
 };
 const result = (query) => ({ redirect_uri: `${callback}?${query}` });
@@ -20,8 +25,8 @@ test("consent accepts one opaque request ID and rejects missing, duplicate, or m
 });
 
 test("consent displays precisely the requested read and write permissions", () => {
-  assert.deepEqual(parseConsentDetails(details), details);
-  assert.deepEqual(parseConsentDetails({ ...details, scopes: ["guidance:read"] }).scopes, ["guidance:read"]);
+  assert.deepEqual({ ...parseConsentDetails(details), scope_labels: {...parseConsentDetails(details).scope_labels} }, details);
+  assert.deepEqual(parseConsentDetails({ ...details, scopes: ["guidance:read"], scope_labels: { "guidance:read": details.scope_labels["guidance:read"] } }).scopes, ["guidance:read"]);
   for (const scopes of [[], ["guidance:tasks:write"], ["guidance:read", "unknown"], ["guidance:read", "guidance:read"], "guidance:read"]) {
     assert.equal(parseConsentDetails({ ...details, scopes }), null);
   }
@@ -74,7 +79,13 @@ test("decision preserves existing registered query values without requiring an u
   assert.equal(consentRedirectURL({ redirect_uri: `${callback}?connection=example&mode=link&${suffix}` }, registered), null);
 });
 
- test("accepts the Taskly MCP scope only on its own", () => {
-  assert.deepEqual(parseConsentDetails({ ...details, scopes: ["taskly:mcp"] }).scopes, ["taskly:mcp"]);
-  assert.equal(parseConsentDetails({ ...details, scopes: ["taskly:mcp", "guidance:read"] }), null);
- });
+test("accepts registered scopes from any service and requires their own descriptions", () => {
+  const scope = "calendar:events:read";
+  const scope_labels = { [scope]: { ja: "予定を閲覧する", en: "Read events" } };
+  const extra = { ...details, scopes: [scope], scope_labels };
+  assert.deepEqual(parseConsentDetails(extra).scopes, [scope]);
+  assert.equal(parseConsentDetails(extra).scope_labels[scope].ja, "予定を閲覧する");
+  for (const invalid of [{}, { [scope]: { ja: "", en: "Read" } }, { [scope]: { ja: "予定", en: 42 } }, { ...scope_labels, "other:scope": { ja: "余分", en: "Extra" } }]) {
+    assert.equal(parseConsentDetails({ ...extra, scope_labels: invalid }), null);
+  }
+});

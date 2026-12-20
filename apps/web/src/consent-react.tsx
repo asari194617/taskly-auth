@@ -8,18 +8,9 @@ import { AuthHeader } from "./auth-header";
 import { AuthFooter } from "./auth-footer";
 import { BusyLabel, LoadingStatus } from "./loading";
 import { LocaleRoot, tr, useLocale } from "./i18n";
-import { consentRedirectURL, consentRequestID, parseConsentDetails, type ConsentDetails, type ConsentScope } from "./consent-flow";
+import { consentRedirectURL, consentRequestID, parseConsentDetails, type ConsentDetails } from "./consent-flow";
 
 const requestID = consentRequestID(location.search);
-
-function permissionLabel(scope: ConsentScope): string {
-  switch (scope) {
-    case "taskly:mcp": return tr("自分の課題の参照・作成・更新・削除と、自分のプロフィールの参照・表示名・通知言語の変更", "View, create, update and delete your tasks, view your profile, and change your display name and notification language");
-    case "guidance:read": return tr("企業情報・配布資料・会場マップ・自分のガイダンスタスクを確認する", "View company information, handouts, venue maps, and your guidance tasks");
-    case "guidance:bookmarks:write": return tr("「気になる」企業を追加・削除する", "Add or remove companies from your favorites");
-    case "guidance:tasks:write": return tr("自分のガイダンスタスクの完了状態を変更する", "Change completion of your guidance tasks");
-  }
-}
 
 function ConsentApp() {
   const locale = useLocale();
@@ -47,7 +38,7 @@ function ConsentApp() {
         if (!parsed) throw new Error("invalid consent");
         if (active) setDetails(parsed);
       } catch {
-        if (active) setError(tr("連携の内容を確認できませんでした。ChatGPT から接続をやり直してください。", "Could not load the requested permissions. Start the connection again from ChatGPT."));
+        if (active) setError(tr("連携の内容を確認できませんでした。接続元のアプリから接続をやり直してください。", "Could not load the requested permissions. Start the connection again from the requesting app."));
       } finally { if (active) setLoading(false); }
     }
     void load();
@@ -70,7 +61,7 @@ function ConsentApp() {
       navigating = true;
     } catch {
       setDetails(null);
-      setError(tr("連携を完了できませんでした。ChatGPT から接続をやり直してください。", "Could not complete the connection. Start the connection again from ChatGPT."));
+      setError(tr("連携を完了できませんでした。接続元のアプリから接続をやり直してください。", "Could not complete the connection. Start the connection again from the requesting app."));
     } finally { if (!navigating) { pending.current = false; setBusy(null); } }
   }
 
@@ -78,12 +69,12 @@ function ConsentApp() {
     <AuthHeader />
     <h1>{tr("連携の許可", "Authorize connection")}</h1>
     {loading && <LoadingStatus>{tr("連携の内容を確認しています。", "Loading requested permissions")}</LoadingStatus>}
-    {!requestID && <p className="message error" role="alert">{tr("接続情報が無効です。ChatGPT から接続をやり直してください。", "This connection request is invalid. Start the connection again from ChatGPT.")}</p>}
+    {!requestID && <p className="message error" role="alert">{tr("接続情報が無効です。接続元のアプリから接続をやり直してください。", "This connection request is invalid. Start the connection again from the requesting app.")}</p>}
     {error && <p className="message error" role="alert">{error}</p>}
     {needsLogin && requestID && <p><a href={`/login?request_id=${encodeURIComponent(requestID)}`}>{tr("ログインして続ける", "Sign in to continue")}</a></p>}
     {details && <>
       <p><strong>{details.client_name}</strong>{tr("に、次の操作を許可しますか？", " is requesting permission to:")}</p>
-      <ul>{details.scopes.map((scope) => <li key={scope}><p>{permissionLabel(scope)}</p></li>)}</ul>
+      <ul>{details.scopes.map((scope) => <li key={scope}><p>{tr(details.scope_labels[scope]!.ja, details.scope_labels[scope]!.en)}</p></li>)}</ul>
       <p className="account-intro">{tr("対象サービス", "Service")}: {new URL(details.resource).host}</p>
       <p className="account-intro">{tr("接続先", "Return to")}: {new URL(details.redirect_uri).host}</p>
       <div className="actions" aria-busy={busy !== null}>

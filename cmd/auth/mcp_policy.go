@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 )
 
@@ -38,32 +37,14 @@ func parseMCPOAuthConfig(enabled, redirect, resource, tasklyResource, secret str
 
 func validMCPURL(raw string, production bool) bool {
 	u, err := url.Parse(raw)
-	if err != nil || raw == "" || len(raw) > 2048 || u.User != nil || u.Opaque != "" || u.Fragment != "" || u.RawQuery != "" || u.Hostname() == "" {
+	if err != nil || raw == "" || len(raw) > 2048 || u.User != nil || u.Opaque != "" || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.Hostname() == "" {
 		return false
 	}
 	return u.Scheme == "https" || (!production && u.Scheme == "http" && isLoopbackRedirectHost(u.Hostname()))
 }
 
 func mcpScopes(raw string) (string, bool) {
-	seen := map[string]bool{}
-	for _, scope := range strings.Fields(raw) {
-		if scope != "guidance:read" && scope != "guidance:bookmarks:write" && scope != "guidance:tasks:write" {
-			return "", false
-		}
-		if seen[scope] {
-			return "", false
-		}
-		seen[scope] = true
-	}
-	if !seen["guidance:read"] {
-		return "", false
-	}
-	var scopes []string
-	for s := range seen {
-		scopes = append(scopes, s)
-	}
-	sort.Strings(scopes)
-	return strings.Join(scopes, " "), true
+	return guidanceResourceClient("", "", "").scopes(raw)
 }
 
 func hasMCPScope(scopes, wanted string) bool {
@@ -81,11 +62,9 @@ func singleResource(form url.Values, expected string) bool {
 }
 
 func (a *app) authenticateMCPBackend(r *http.Request) bool {
-	if a.mcp == nil {
-		return false
-	}
-	id, secret, ok := r.BasicAuth()
-	return ok && equal(id, mcpBackendClientID) && equal(secret, a.mcp.backendSecret) && (r.Form.Get("client_id") == "" || r.Form.Get("client_id") == id) && r.Form.Get("client_secret") == ""
+	id := a.introspectionPrincipal(r)
+	_, exists := a.registrySnapshot().Backends[id]
+	return exists
 }
 
 func mcpConsentRedirect(registered, state, issuer, code, failure string) string {
@@ -102,14 +81,17 @@ func mcpConsentRedirect(registered, state, issuer, code, failure string) string 
 	return u.String()
 }
 
-// Taskly and Guidance use the same consent and PKCE lifecycle with separate
-// client IDs, callback URLs, resources, and scopes.
-type mcpClientPolicy struct {
-	redirectURI, resource, name string
-	scopes                      func(string) (string, bool)
+// Legacy environment variables remain a one-time compatibility source until
+// an operator saves the first registry document.
+func guidanceResourceClient(redirect, resource, principal string) resourceClient {
+	return resourceClient{ClientID: mcpPublicClientID, Name: "ChatGPT · Taskly企業ガイダンス", Resource: resource, RedirectURIs: []string{redirect}, IntrospectionClientID: principal, RequiredScopes: []string{"guidance:read"}, Scopes: map[string]scopeDescription{
+		"guidance:read":            {"企業情報・配布資料・会場マップ・自分のガイダンスタスクを確認する", "View company information, handouts, venue maps, and your guidance tasks"},
+		"guidance:bookmarks:write": {"「気になる」企業を追加・削除する", "Add or remove companies from your favorites"},
+		"guidance:tasks:write":     {"自分のガイダンスタスクの完了状態を変更する", "Change completion of your guidance tasks"},
+	}}
 }
 
-func parseTasklyMCPPolicy(redirect, resource string, production bool) (*mcpClientPolicy, error) {
+func parseTasklyMCPPolicy(redirect, resource string, production bool) (*resourceClient, error) {
 	if redirect == "" && resource == "" {
 		return nil, nil
 	}
@@ -117,35 +99,45 @@ func parseTasklyMCPPolicy(redirect, resource string, production bool) (*mcpClien
 		return nil, fmt.Errorf("invalid Taskly MCP policy")
 	}
 	u, _ := url.Parse(resource)
-	if u.Path != "/mcp" || u.RawPath != "" || u.ForceQuery {
+	if u.Path != "/mcp" || u.RawPath != "" {
 		return nil, fmt.Errorf("invalid Taskly MCP resource")
 	}
-	callback, _ := url.Parse(redirect)
-	if callback.ForceQuery {
-		return nil, fmt.Errorf("invalid Taskly MCP callback")
-	}
-	return &mcpClientPolicy{redirect, resource, "ChatGPT · Taskly", tasklyMCPScopes}, nil
+	return &resourceClient{ClientID: tasklyMCPClientID, Name: "ChatGPT · Taskly", Resource: resource, RedirectURIs: []string{redirect}, RequiredScopes: []string{tasklyMCPScope}, Scopes: map[string]scopeDescription{tasklyMCPScope: {"自分の課題の参照・作成・更新・削除と、自分のプロフィールの参照・表示名・通知言語の変更", "View, create, update and delete your tasks, view your profile, and change your display name and notification language"}}}, nil
 }
 
-func tasklyMCPScopes(raw string) (string, bool) {
-	if strings.TrimSpace(raw) != tasklyMCPScope {
-		return "", false
+func (a *app) legacyRegistry() resourceRegistry {
+	registry := resourceRegistry{Clients: map[string]resourceClient{}, Backends: map[string]resourceBackend{}}
+	if a.mcp != nil {
+		registry.Clients[mcpPublicClientID] = guidanceResourceClient(a.mcp.redirectURI, a.mcp.resource, mcpBackendClientID)
+		registry.Backends[mcpBackendClientID] = resourceBackend{ClientID: mcpBackendClientID, SecretSHA256: secretDigest(a.mcp.backendSecret), Exchanges: []resourceExchange{{ParentClientID: mcpPublicClientID, TargetResource: a.mcp.tasklyResource, TargetIntrospectionClientID: a.clientID, Scopes: map[string][]string{"guidance:tasks:read": {"guidance:read"}, "guidance:tasks:write": {"guidance:tasks:write"}}}}}
 	}
-	return tasklyMCPScope, true
+	if a.tasklyMCP != nil {
+		c := *a.tasklyMCP
+		c.IntrospectionClientID = a.clientID
+		registry.Clients[c.ClientID] = c
+	}
+	return registry
 }
 
-func (a *app) mcpPolicy(client string) *mcpClientPolicy {
-	switch client {
-	case mcpPublicClientID:
-		if a.mcp != nil {
-			return &mcpClientPolicy{a.mcp.redirectURI, a.mcp.resource, "ChatGPT · Taskly企業ガイダンス", mcpScopes}
-		}
-	case tasklyMCPClientID:
-		return a.tasklyMCP
+func (a *app) registrySnapshot() resourceRegistry {
+	if a.registry != nil {
+		return *a.registry
 	}
-	return nil
+	return a.legacyRegistry()
 }
 
-func isMCPPublicClient(client string) bool {
-	return client == mcpPublicClientID || client == tasklyMCPClientID
+func (a *app) resourcePolicy(client string) *resourceClient {
+	policy, ok := a.registrySnapshot().Clients[client]
+	if !ok {
+		return nil
+	}
+	return &policy
+}
+
+func (a *app) legacyLoginClient(client string) bool {
+	if client == a.clientID {
+		return true
+	}
+	_, ok := a.publicClients[client]
+	return ok
 }

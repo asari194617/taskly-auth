@@ -21,8 +21,8 @@ func (a *app) storeMCPTokenSet(ctx context.Context, tx *sql.Tx, uid uint64, clie
 }
 
 func (a *app) exchangeMCPCode(w http.ResponseWriter, r *http.Request, authenticatedClient string) {
-	policy := a.mcpPolicy(authenticatedClient)
-	if policy == nil || !singleResource(r.Form, policy.resource) || r.Form.Get("redirect_uri") != policy.redirectURI || !verifierPattern.MatchString(r.Form.Get("code_verifier")) || !verifierPattern.MatchString(r.Form.Get("code")) {
+	policy := a.resourcePolicy(authenticatedClient)
+	if policy == nil || !singleResource(r.Form, policy.Resource) || !policy.redirectAllowed(r.Form.Get("redirect_uri")) || !verifierPattern.MatchString(r.Form.Get("code_verifier")) || !verifierPattern.MatchString(r.Form.Get("code")) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -32,6 +32,10 @@ func (a *app) exchangeMCPCode(w http.ResponseWriter, r *http.Request, authentica
 		return
 	}
 	defer tx.Rollback()
+	if err := a.lockRegistryRevision(r.Context(), tx); err != nil {
+		oauthError(w, 503, "temporarily_unavailable")
+		return
+	}
 	var uid uint64
 	var client, redirect, challenge, scope, resource string
 	var expires time.Time
@@ -39,7 +43,7 @@ func (a *app) exchangeMCPCode(w http.ResponseWriter, r *http.Request, authentica
 	err = tx.QueryRowContext(r.Context(), `SELECT user_id,client_id,redirect_uri,code_challenge,scope_value,resource_uri,expires_at,used_at FROM oauth_codes WHERE code_hash=? FOR UPDATE`, digest(r.Form.Get("code"))).Scan(&uid, &client, &redirect, &challenge, &scope, &resource, &expires, &used)
 	canonical, valid := policy.scopes(scope)
 	h := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-	if err != nil || used.Valid || !expires.After(time.Now().UTC()) || client != authenticatedClient || redirect != policy.redirectURI || resource != policy.resource || !valid || canonical != scope || !equal(base64.RawURLEncoding.EncodeToString(h[:]), challenge) || !a.subjectActive(r.Context(), uid) {
+	if err != nil || used.Valid || !expires.After(time.Now().UTC()) || client != authenticatedClient || redirect != r.Form.Get("redirect_uri") || resource != policy.Resource || !valid || canonical != scope || !equal(base64.RawURLEncoding.EncodeToString(h[:]), challenge) || !a.subjectActive(r.Context(), uid) {
 		oauthError(w, 400, "invalid_grant")
 		return
 	}
@@ -60,8 +64,8 @@ func (a *app) exchangeMCPCode(w http.ResponseWriter, r *http.Request, authentica
 }
 
 func (a *app) refreshMCP(w http.ResponseWriter, r *http.Request, authenticatedClient string) {
-	policy := a.mcpPolicy(authenticatedClient)
-	if policy == nil || !singleResource(r.Form, policy.resource) || !verifierPattern.MatchString(r.Form.Get("refresh_token")) {
+	policy := a.resourcePolicy(authenticatedClient)
+	if policy == nil || !singleResource(r.Form, policy.Resource) || !verifierPattern.MatchString(r.Form.Get("refresh_token")) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -71,13 +75,17 @@ func (a *app) refreshMCP(w http.ResponseWriter, r *http.Request, authenticatedCl
 		return
 	}
 	defer tx.Rollback()
+	if err := a.lockRegistryRevision(r.Context(), tx); err != nil {
+		oauthError(w, 503, "temporarily_unavailable")
+		return
+	}
 	var uid uint64
 	var client, scope, resource, family string
 	var expires time.Time
 	var used, revoked sql.NullTime
 	err = tx.QueryRowContext(r.Context(), `SELECT user_id,client_id,scope_value,resource_uri,family_id,expires_at,used_at,revoked_at FROM oauth_refresh_tokens WHERE token_hash=? FOR UPDATE`, digest(r.Form.Get("refresh_token"))).Scan(&uid, &client, &scope, &resource, &family, &expires, &used, &revoked)
 	canonical, valid := policy.scopes(scope)
-	if err != nil || client != authenticatedClient || resource != policy.resource || !valid || canonical != scope || revoked.Valid || !expires.After(time.Now().UTC()) || !a.subjectActive(r.Context(), uid) {
+	if err != nil || client != authenticatedClient || resource != policy.Resource || !valid || canonical != scope || revoked.Valid || !expires.After(time.Now().UTC()) || !a.subjectActive(r.Context(), uid) {
 		oauthError(w, 400, "invalid_grant")
 		return
 	}
@@ -96,7 +104,7 @@ func (a *app) refreshMCP(w http.ResponseWriter, r *http.Request, authenticatedCl
 			return
 		}
 		for _, candidate := range strings.Fields(reduced) {
-			if hasMCPScope(reduced, candidate) && !hasMCPScope(scope, candidate) {
+			if !hasMCPScope(scope, candidate) {
 				oauthError(w, 400, "invalid_scope")
 				return
 			}
@@ -135,17 +143,34 @@ func (a *app) mcpToken(ctx context.Context, token string) (mcpTokenDetails, bool
 }
 
 func (a *app) exchangeMCPToken(w http.ResponseWriter, r *http.Request) {
-	if !a.authenticateMCPBackend(r) {
+	principal := a.introspectionPrincipal(r)
+	backend, ok := a.registrySnapshot().Backends[principal]
+	if !ok {
 		w.Header().Set("WWW-Authenticate", `Basic realm="taskly-auth"`)
 		oauthError(w, 401, "invalid_client")
 		return
 	}
-	if !singleResource(r.Form, a.mcp.tasklyResource) || r.Form.Get("audience") != "" || r.Form.Get("subject_token_type") != mcpAccessTokenType || (r.Form.Get("requested_token_type") != "" && r.Form.Get("requested_token_type") != mcpAccessTokenType) || r.Form.Get("actor_token") != "" || r.Form.Get("actor_token_type") != "" {
+	target := r.Form.Get("resource")
+	if !singleResource(r.Form, target) || target == "" || r.Form.Get("audience") != "" || r.Form.Get("subject_token_type") != mcpAccessTokenType || (r.Form.Get("requested_token_type") != "" && r.Form.Get("requested_token_type") != mcpAccessTokenType) || r.Form.Get("actor_token") != "" || r.Form.Get("actor_token_type") != "" {
 		oauthError(w, 400, "invalid_target")
 		return
 	}
 	scope := r.Form.Get("scope")
-	if scope != "guidance:tasks:read" && scope != "guidance:tasks:write" {
+	// Reject unregistered targets and scopes even before looking up a token.
+	targetKnown, scopeKnown := false, false
+	for _, rule := range backend.Exchanges {
+		if rule.TargetResource == target {
+			targetKnown = true
+			if _, exists := rule.Scopes[scope]; exists {
+				scopeKnown = true
+			}
+		}
+	}
+	if !targetKnown {
+		oauthError(w, 400, "invalid_target")
+		return
+	}
+	if !scopeKnown {
 		oauthError(w, 400, "invalid_scope")
 		return
 	}
@@ -153,9 +178,10 @@ func (a *app) exchangeMCPToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	parent, ok := a.mcpToken(r.Context(), r.Form.Get("subject_token"))
-	canonical, valid := mcpScopes(parent.scope)
-	if !ok || parent.client != mcpPublicClientID || parent.resource != a.mcp.resource || parent.parentHash != "" || !valid || parent.scope != canonical || (scope == "guidance:tasks:write" && !hasMCPScope(parent.scope, "guidance:tasks:write")) {
+	parent, live := a.mcpToken(r.Context(), r.Form.Get("subject_token"))
+	policy := a.resourcePolicy(parent.client)
+	exchange := backend.exchangeFor(parent.client, target)
+	if !live || policy == nil || parent.resource != policy.Resource || parent.parentHash != "" || exchange == nil || !exchange.permits(*policy, scope, parent.scope) {
 		oauthError(w, 400, "invalid_grant")
 		return
 	}
@@ -170,8 +196,18 @@ func (a *app) exchangeMCPToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 500, "server_error")
 		return
 	}
-	_, err = a.db.ExecContext(r.Context(), `INSERT INTO oauth_access_tokens (token_hash,family_id,user_id,client_id,scope_value,resource_uri,parent_token_hash,expires_at) VALUES (?,?,?,?,?,?,?,?)`, digest(token), parent.family, parent.uid, mcpBackendClientID, scope, a.mcp.tasklyResource, digest(r.Form.Get("subject_token")), expires)
+	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
+		oauthError(w, 500, "server_error")
+		return
+	}
+	defer tx.Rollback()
+	if err := a.lockRegistryRevision(r.Context(), tx); err != nil {
+		oauthError(w, 503, "temporarily_unavailable")
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO oauth_access_tokens (token_hash,family_id,user_id,client_id,scope_value,resource_uri,parent_token_hash,expires_at) VALUES (?,?,?,?,?,?,?,?)`, digest(token), parent.family, parent.uid, principal, scope, target, digest(r.Form.Get("subject_token")), expires)
+	if err != nil || tx.Commit() != nil {
 		oauthError(w, 500, "server_error")
 		return
 	}
@@ -193,58 +229,67 @@ func (a *app) introspectWithMCP(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	service := a.authenticateMCPBackend(r)
-	if !service && !a.authenticateClient(w, r) {
+	principal := a.introspectionPrincipal(r)
+	if principal == "" {
+		w.Header().Set("WWW-Authenticate", `Basic realm="taskly-auth"`)
+		oauthError(w, 401, "invalid_client")
 		return
 	}
+	inactive := func() { jsonResponse(w, 200, map[string]bool{"active": false}) }
 	uid, client, scope, expires, ok := a.accessToken(r.Context(), r.Form.Get("token"))
 	if !ok {
-		jsonResponse(w, 200, map[string]bool{"active": false})
+		inactive()
 		return
 	}
 	claims := map[string]any{"active": true, "client_id": client, "sub": strconv.FormatUint(uid, 10), "scope": scope, "aud": "taskly-api", "iss": a.issuer, "exp": expires.Unix(), "token_type": "Bearer"}
-	if !isMCPPublicClient(client) && client != mcpBackendClientID {
-		if service {
-			jsonResponse(w, 200, map[string]bool{"active": false})
+	policy := a.resourcePolicy(client)
+	backend, isBackend := a.registrySnapshot().Backends[client]
+	if policy == nil && !isBackend {
+		if principal != a.clientID || !a.legacyLoginClient(client) || scope != "taskly:login" {
+			inactive()
 			return
 		}
 		jsonResponse(w, 200, claims)
 		return
 	}
 	d, live := a.mcpToken(r.Context(), r.Form.Get("token"))
-	if !live {
-		jsonResponse(w, 200, map[string]bool{"active": false})
+	if !live || d.uid != uid || d.client != client || d.scope != scope {
+		inactive()
 		return
 	}
-	if client == tasklyMCPClientID {
-		policy := a.mcpPolicy(client)
-		if service || policy == nil || d.resource != policy.resource || d.parentHash != "" || scope != tasklyMCPScope {
-			jsonResponse(w, 200, map[string]bool{"active": false})
-			return
-		}
-	} else if a.mcp == nil {
-		jsonResponse(w, 200, map[string]bool{"active": false})
-		return
-	} else if client == mcpPublicClientID {
-		canonical, valid := mcpScopes(scope)
-		if !service || d.resource != a.mcp.resource || d.parentHash != "" || !valid || canonical != scope {
-			jsonResponse(w, 200, map[string]bool{"active": false})
+	if policy != nil {
+		canonical, valid := policy.scopes(scope)
+		if principal != policy.IntrospectionClientID || d.resource != policy.Resource || d.parentHash != "" || !valid || canonical != scope {
+			inactive()
 			return
 		}
 	} else {
-		if service || d.resource != a.mcp.tasklyResource || (scope != "guidance:tasks:read" && scope != "guidance:tasks:write") {
-			jsonResponse(w, 200, map[string]bool{"active": false})
+		// A backend may have multiple source clients and targets. Only rules for
+		// the authenticated target principal are considered, and the parent is
+		// revalidated against the exact same rule before the child is disclosed.
+		possible := false
+		for _, rule := range backend.Exchanges {
+			if rule.TargetResource == d.resource && rule.TargetIntrospectionClientID == principal {
+				if _, ok := rule.Scopes[scope]; ok {
+					possible = true
+					break
+				}
+			}
+		}
+		if !possible || d.parentHash == "" {
+			inactive()
 			return
 		}
 		var parent mcpTokenDetails
 		var revoked sql.NullTime
 		err := a.db.QueryRowContext(r.Context(), `SELECT user_id,client_id,scope_value,resource_uri,family_id,expires_at,revoked_at FROM oauth_access_tokens WHERE token_hash=?`, d.parentHash).Scan(&parent.uid, &parent.client, &parent.scope, &parent.resource, &parent.family, &parent.expires, &revoked)
-		canonical, valid := mcpScopes(parent.scope)
-		if err != nil || revoked.Valid || !parent.expires.After(time.Now().UTC()) || parent.uid != uid || parent.client != mcpPublicClientID || parent.resource != a.mcp.resource || parent.family != d.family || !valid || canonical != parent.scope || (scope == "guidance:tasks:write" && !hasMCPScope(parent.scope, "guidance:tasks:write")) || expires.After(parent.expires) {
-			jsonResponse(w, 200, map[string]bool{"active": false})
+		source := a.resourcePolicy(parent.client)
+		rule := backend.exchangeFor(parent.client, d.resource)
+		if err != nil || revoked.Valid || !parent.expires.After(time.Now().UTC()) || parent.uid != uid || parent.family != d.family || source == nil || source.Resource != parent.resource || rule == nil || rule.TargetIntrospectionClientID != principal || !rule.permits(*source, scope, parent.scope) || expires.After(parent.expires) {
+			inactive()
 			return
 		}
-		claims["act"] = map[string]string{"sub": mcpBackendClientID}
+		claims["act"] = map[string]string{"sub": client}
 		claims["original_client_id"] = parent.client
 		claims["original_resource"] = parent.resource
 	}

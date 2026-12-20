@@ -236,3 +236,11 @@ CREATE TABLE IF NOT EXISTS auth_rate_limits (
   window_start DATETIME NOT NULL,
   INDEX idx_auth_rate_limits_window (window_start)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- OAuth resource/client registry. Revision 0 uses compatible legacy configuration.
+CREATE TABLE IF NOT EXISTS oauth_resource_registry (
+  id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  configuration JSON NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;

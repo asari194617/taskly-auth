@@ -11,6 +11,8 @@ ChatGPT の認可 scope は `guidance:read` を必須とし、`guidance:bookmark
 
 ## 設定と配備順序
 
+現在の登録管理は [OAuth リソース登録](oauth-resource-registry.md) を使用する。下記の環境変数は既存インストールからの初回読み込みに対応する。DB レジストリの初回適用後は、環境変数を更新せず、管理用 CLI の登録情報を更新する。
+
 新しい設定をすべて未指定にした状態では無効。既存のログイン動作を維持して先にコードと nullable カラムを配備できる。
 
 | 環境変数 | 設定 |
@@ -59,6 +61,6 @@ Taskly v2 のリモート MCP では別の固定公開クライアント `taskly
 | `OAUTH_TASKLY_MCP_RESOURCE` | Taskly の正確な HTTPS `/mcp` URL |
 | `OAUTH_TASKLY_MCP_REDIRECT_URI` | ChatGPT の管理画面に表示された正確な HTTPS callback |
 
-両方を空にすると無効になる。Taskly の本番 URL は `https://mcp.taskly.iy0306.com/mcp`。QA Compose では対応する `QA_TASKLY_MCP_RESOURCE` と `QA_TASKLY_MCP_REDIRECT_URI` を使う。公開クライアントは PKCE S256 を必須にし、既存の認可同意画面・コードの単回使用・refresh rotation・失効処理を使う。`taskly:mcp` は本人の課題操作とプロフィール操作の権限を表す。Taskly の API は既存の機密クライアントでこの access token をイントロスペクションし、client ID、resource、issuer、scope、期限を検証する。Guidance のバックエンドには Taskly MCP トークンを公開しない。
+初回の環境設定では両方を空にすると無効になる。DB レジストリへ登録することで後から有効にできる。Taskly の本番 URL は `https://mcp.taskly.iy0306.com/mcp`。QA Compose では対応する `QA_TASKLY_MCP_RESOURCE` と `QA_TASKLY_MCP_REDIRECT_URI` を使う。公開クライアントは PKCE S256 を必須にし、既存の認可同意画面・コードの単回使用・refresh rotation・失効処理を使う。`taskly:mcp` は本人の課題操作とプロフィール操作の権限を表す。Taskly の API は既存の機密クライアントでこの access token をイントロスペクションし、client ID、resource、issuer、scope、期限を検証する。Guidance のバックエンドには Taskly MCP トークンを公開しない。
 
 この拡張は既存の nullable resource カラムを再利用するため追加 DDL は不要。Auth の dev 配備後、Taskly MCP と同じ環境を設定し、認可コード交換と実際のツール呼び出しを確認してから本番設定を有効にする。ChatGPT では OAuth の固定クライアント ID を指定し、管理画面の callback を登録する。callback に `iss` を返す。既存クライアントと同じ方法で管理画面の正確な callback を登録する。
