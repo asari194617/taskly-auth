@@ -33,7 +33,7 @@ type scopeDescription struct {
 
 type resourceBackend struct {
 	ClientID     string             `json:"client_id"`
-	SecretSHA256 string             `json:"secret_sha256"`
+	SecretSHA256 string             `json:"secret_sha256,omitempty"`
 	Exchanges    []resourceExchange `json:"exchanges,omitempty"`
 }
 

@@ -88,6 +88,10 @@ func (a *app) securitySettingsGrantInTx(w http.ResponseWriter, r *http.Request, 
 	if !a.securityStepUpRequired {
 		return true
 	}
+	return a.securityGrantInTx(w, r, tx, id)
+}
+
+func (a *app) securityGrantInTx(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id uint64) bool {
 	cookie, err := r.Cookie(a.sessionCookieName())
 	if err != nil || cookie.Value == "" {
 		oauthError(w, http.StatusUnauthorized, "login_required")

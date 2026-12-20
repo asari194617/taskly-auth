@@ -6,7 +6,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [{
     name: "extensionless-auth-pages",
     configureServer(server) {
-      const pages = new Set(["/login", "/password", "/mail-code", "/mfa", "/logout", "/passkeys", "/security", "/profile", "/login-history", "/consent"]);
+      const pages = new Set(["/login", "/password", "/mail-code", "/mfa", "/logout", "/passkeys", "/security", "/profile", "/login-history", "/consent", "/oauth-registry"]);
       server.middlewares.use((request, _response, next) => {
         if (request.url) {
           const url = new URL(request.url, "http://localhost");
@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => ({
         profile: resolve(__dirname, "profile.html"),
         loginHistory: resolve(__dirname, "login-history.html"),
         consent: resolve(__dirname, "consent.html"),
+        oauthRegistry: resolve(__dirname, "oauth-registry.html"),
       },
     },
   },
