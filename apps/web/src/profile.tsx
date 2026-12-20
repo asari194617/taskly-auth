@@ -8,7 +8,7 @@ import { AccountLayout } from "./account-layout";
 import { LocaleRoot, tr, useLocale } from "./i18n";
 import { BusyLabel, LoadingStatus } from "./loading";
 
-interface Profile { email: string; display_name: string }
+interface Profile { email: string; display_name: string; oauth_registry_admin?: boolean }
 
 function ProfileApp() {
   const locale = useLocale();
@@ -57,6 +57,7 @@ function ProfileApp() {
     {profile && <>
       <section><h2>{tr("表示名", "Display name")}</h2><form onSubmit={save}><TextField id="display-name" label={tr("表示名", "Display name")} showLabel required value={name} onChange={setName} /><Button type="submit" variant="Primary" disabled={busy}><BusyLabel busy={busy}>{tr("保存", "Save")}</BusyLabel></Button></form></section>
       <section><h2>{tr("メールアドレス", "Email address")}</h2><p className="account-email">{profile.email}</p></section>
+      {profile.oauth_registry_admin === true && <section><h2>{tr("管理", "Administration")}</h2><a href="/oauth-registry">{tr("OAuth 管理画面", "OAuth administration")}</a></section>}
     </>}
   </AccountLayout>;
 }

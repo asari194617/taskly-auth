@@ -75,7 +75,7 @@ API は `oauth_resource_registry` を起動時に作成します。従来の認�
 
 ## Web 管理画面
 
-Auth UI の `/oauth-registry` から登録を管理できます。OAuth 管理者権限は Auth 実行環境から明示的に付与・取り消します。ユーザー ID または登録メールアドレスを指定できます。
+Auth UI の `/oauth-registry` から登録を管理できます。OAuth 管理者にはアカウント情報ページ (`/profile`) に管理画面へのリンクが表示されます。OAuth 管理者権限は Auth 実行環境から明示的に付与・取り消します。ユーザー ID または登録メールアドレスを指定できます。
 
 ```sh
 docker exec taskly-auth-auth-1 /usr/local/bin/auth oauth-registry grant-admin user@example.com

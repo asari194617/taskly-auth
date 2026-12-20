@@ -59,9 +59,22 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 			t.Fatalf("status %d, wanted %d (%s): %s", w.Code, status, code, w.Body.String())
 		}
 	}
+	expectProfileRole := func(session string, admin bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/auth/profile", nil)
+		r.Header.Set("Origin", a.uiURL)
+		r.Header.Set("X-Auth-UI", "1")
+		r.AddCookie(&http.Cookie{Name: a.sessionCookieName(), Value: session})
+		w := httptest.NewRecorder()
+		a.profile(w, r)
+		expect(w, http.StatusOK, `"oauth_registry_admin":`+strconv.FormatBool(admin))
+	}
 	expect(call("GET", "", a.uiURL, nil), 401, "login_required")
 	expect(call("GET", session, a.uiURL, nil), 403, "admin_required")
+	expectProfileRole(session, false)
 	command("grant-admin")
+	expectProfileRole(session, true)
+	expectProfileRole(otherSession, false)
 	expect(call("GET", session, "https://evil.example.test", nil), 403, "invalid_origin")
 	expect(call("GET", otherSession, a.uiURL, nil), 403, "admin_required")
 	doc := registryDocument{resourceRegistry: registryWithCalendar(a)}
@@ -112,6 +125,7 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 	edit.BackendSecrets = nil
 	expect(call("POST", session, a.uiURL, edit), 200, `"confidential_clients":[]`)
 	command("revoke-admin")
+	expectProfileRole(session, false)
 	expect(call("POST", session, a.uiURL, edit), 403, "admin_required")
 	expect(call("GET", session, a.uiURL, nil), 403, "admin_required")
 }
