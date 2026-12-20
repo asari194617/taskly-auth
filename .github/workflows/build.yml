@@ -253,7 +253,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_production))
     needs: image
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     environment: production-api
     permissions:
       contents: read
@@ -278,6 +278,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.candidate.outputs.current == 'true'
+        with:
+          persist-credentials: false
+      - name: Install hybrid-capable OpenSSH
+        if: steps.candidate.outputs.current == 'true'
+        run: .github/scripts/install-openssh.sh
       - name: Deploy and verify the API
         id: release
         if: steps.candidate.outputs.current == 'true'
