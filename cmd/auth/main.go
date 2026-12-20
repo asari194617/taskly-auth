@@ -24,7 +24,11 @@ type app struct {
 	loginStartURI           string
 	publicClients           map[string]publicClientRegistration
 	mcp                     *mcpOAuthConfig
+	tasklyMCP               *resourceClient
+	registry                *resourceRegistry
+	registryRevision        *uint64
 	secure                  bool
+	production              bool
 	ready                   bool
 	alerts                  *alerter
 	webAuthn                *webauthn.WebAuthn
@@ -120,7 +124,12 @@ func main() {
 	if a.mcp != nil && (a.clientID == mcpPublicClientID || a.clientID == mcpBackendClientID || a.publicClients[mcpPublicClientID].ClientID != "" || a.publicClients[mcpBackendClientID].ClientID != "") {
 		log.Fatal("MCP OAuth client IDs must have dedicated policies")
 	}
+	a.tasklyMCP, err = parseTasklyMCPPolicy(os.Getenv("OAUTH_TASKLY_MCP_REDIRECT_URI"), os.Getenv("OAUTH_TASKLY_MCP_RESOURCE"), env("NODE_ENV", "development") == "production")
+	if err != nil || a.clientID == tasklyMCPClientID || a.publicClients[tasklyMCPClientID].ClientID != "" || (a.tasklyMCP != nil && a.mcp != nil && (a.tasklyMCP.Resource == a.mcp.resource || a.tasklyMCP.Resource == a.mcp.tasklyResource)) {
+		log.Fatal("Taskly MCP OAuth configuration invalid")
+	}
 	a.secure = strings.HasPrefix(a.issuer, "https://")
+	a.production = env("NODE_ENV", "development") == "production"
 	a.ready = env("NODE_ENV", "development") != "production" || os.Getenv("AUTH_MIGRATION_READY") == "1"
 	if rpID := os.Getenv("WEBAUTHN_RP_ID"); rpID != "" {
 		a.webAuthn, err = webauthn.New(&webauthn.Config{RPDisplayName: "Taskly", RPID: rpID, RPOrigins: []string{a.uiURL}})
@@ -153,18 +162,30 @@ func main() {
 		alerts.sendSync("Taskly auth startup failed: database schema unavailable")
 		log.Fatal("OAuth schema: ", err)
 	}
+	if err := a.ensureResourceRegistry(context.Background()); err != nil {
+		log.Fatal("OAuth registry initialization failed")
+	}
+	if len(os.Args) > 1 {
+		if os.Args[1] != "oauth-registry" {
+			log.Fatal("unknown command")
+		}
+		if err := a.registryCommand(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	go a.runExpiryCleanup(context.Background())
 	api := http.NewServeMux()
 	api.HandleFunc("GET /healthz", a.health)
-	api.HandleFunc("GET /.well-known/oauth-authorization-server", a.metadata)
-	api.HandleFunc("GET /oauth/authorize", a.authorize)
+	api.HandleFunc("GET /.well-known/oauth-authorization-server", a.withRegistry((*app).metadata))
+	api.HandleFunc("GET /oauth/authorize", a.withRegistry((*app).authorize))
 	api.HandleFunc("GET /oauth/restart", a.restartLogin)
-	api.HandleFunc("GET /oauth/consent", a.consent)
-	api.HandleFunc("POST /oauth/consent", a.approveConsent)
-	api.HandleFunc("POST /oauth/token", a.token)
-	api.HandleFunc("POST /oauth/introspect", a.introspect)
-	api.HandleFunc("POST /oauth/revoke", a.revoke)
-	api.HandleFunc("GET /oauth/userinfo", a.userinfo)
+	api.HandleFunc("GET /oauth/consent", a.withRegistry((*app).consent))
+	api.HandleFunc("POST /oauth/consent", a.withRegistry((*app).approveConsent))
+	api.HandleFunc("POST /oauth/token", a.withRegistry((*app).token))
+	api.HandleFunc("POST /oauth/introspect", a.withRegistry((*app).introspect))
+	api.HandleFunc("POST /oauth/revoke", a.withRegistry((*app).revoke))
+	api.HandleFunc("GET /oauth/userinfo", a.withRegistry((*app).userinfo))
 	api.HandleFunc("POST /auth/login/step", a.loginStep)
 	api.HandleFunc("GET /auth/login/restart", a.loginRestartStatus)
 	api.HandleFunc("POST /auth/login", a.login)

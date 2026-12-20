@@ -26,12 +26,20 @@ func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 	authMethods := []string{"client_secret_basic"}
 	grants := []string{"authorization_code", "refresh_token"}
 	scopes := []string{"taskly:login"}
-	if a.mcp != nil {
+	registry := a.registrySnapshot()
+	if registry.hasExchange() {
 		grants = append(grants, mcpExchangeGrant)
-		scopes = append(scopes, "guidance:read", "guidance:bookmarks:write", "guidance:tasks:write")
 	}
-	if len(a.publicClients) != 0 || a.mcp != nil {
+	scopes = append(scopes, registry.scopeNames()...)
+	if len(a.publicClients) != 0 {
 		authMethods = append(authMethods, "none")
+	} else {
+		for _, policy := range registry.Clients {
+			if policy.SecretSHA256 == "" {
+				authMethods = append(authMethods, "none")
+				break
+			}
+		}
 	}
 	jsonResponse(w, 200, map[string]any{
 		"issuer":                                a.issuer,
@@ -51,7 +59,7 @@ func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	requestID := r.URL.Query().Get("request_id")
-	if requestID == "" && r.URL.Query().Get("client_id") == mcpPublicClientID {
+	if requestID == "" && a.resourcePolicy(r.URL.Query().Get("client_id")) != nil {
 		a.authorizeMCP(w, r)
 		return
 	}
@@ -100,7 +108,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	if req.clientID == mcpPublicClientID {
+	if a.resourcePolicy(req.clientID) != nil {
 		a.resumeMCPAuthorization(w, r, requestID)
 		return
 	}
@@ -180,12 +188,12 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if clientID == mcpPublicClientID {
+	if a.resourcePolicy(clientID) != nil {
 		switch r.Form.Get("grant_type") {
 		case "authorization_code":
-			a.exchangeMCPCode(w, r)
+			a.exchangeMCPCode(w, r, clientID)
 		case "refresh_token":
-			a.refreshMCP(w, r)
+			a.refreshMCP(w, r, clientID)
 		default:
 			oauthError(w, 400, "unsupported_grant_type")
 		}
@@ -207,12 +215,17 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) authenticateTokenClient(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if id, secret, hasBasic := r.BasicAuth(); hasBasic {
-		if equal(id, a.clientID) && equal(secret, a.clientSecret) && (r.Form.Get("client_id") == "" || r.Form.Get("client_id") == id) {
-			return id, true
+		if (r.Form.Get("client_id") == "" || r.Form.Get("client_id") == id) && r.Form.Get("client_secret") == "" {
+			if equal(id, a.clientID) && equal(secret, a.clientSecret) {
+				return id, true
+			}
+			if policy := a.resourcePolicy(id); policy != nil && policy.SecretSHA256 != "" && equal(secretDigest(secret), policy.SecretSHA256) {
+				return id, true
+			}
 		}
 	} else if r.Header.Get("Authorization") == "" && r.Form.Get("client_secret") == "" {
 		id := r.Form.Get("client_id")
-		if a.mcp != nil && id == mcpPublicClientID {
+		if policy := a.resourcePolicy(id); policy != nil && policy.SecretSHA256 == "" {
 			return id, true
 		}
 		if _, registered := a.publicClients[id]; registered {
@@ -357,23 +370,7 @@ func (a *app) refresh(w http.ResponseWriter, r *http.Request, authenticatedClien
 }
 
 func (a *app) introspect(w http.ResponseWriter, r *http.Request) {
-	if a.mcp != nil {
-		a.introspectWithMCP(w, r)
-		return
-	}
-	if !a.authenticateClient(w, r) {
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		oauthError(w, 400, "invalid_request")
-		return
-	}
-	userID, clientID, scope, expires, ok := a.accessToken(r.Context(), r.Form.Get("token"))
-	if !ok || clientID == mcpPublicClientID || clientID == mcpBackendClientID {
-		jsonResponse(w, 200, map[string]bool{"active": false})
-		return
-	}
-	jsonResponse(w, 200, map[string]any{"active": true, "client_id": clientID, "sub": strconv.FormatUint(userID, 10), "scope": scope, "aud": "taskly-api", "iss": a.issuer, "exp": expires.Unix(), "token_type": "Bearer"})
+	a.introspectWithMCP(w, r)
 }
 
 func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
@@ -423,8 +420,8 @@ func (a *app) userinfo(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 401, "invalid_token")
 		return
 	}
-	userID, clientID, _, _, ok := a.accessToken(r.Context(), parts[1])
-	if !ok || clientID == mcpPublicClientID || clientID == mcpBackendClientID {
+	userID, clientID, scope, _, ok := a.accessToken(r.Context(), parts[1])
+	if !ok || !a.legacyLoginClient(clientID) || scope != "taskly:login" {
 		oauthError(w, 401, "invalid_token")
 		return
 	}
