@@ -46,7 +46,7 @@ func TestTasklyMCPPolicy(t *testing.T) {
 		t.Fatal("metadata omitted Taskly scope")
 	}
 	a.mcp = nil
-	if a.mcpPolicy(tasklyMCPClientID) == nil {
+	if a.resourcePolicy(tasklyMCPClientID) == nil {
 		t.Fatal("Taskly must work independently of Guidance")
 	}
 }

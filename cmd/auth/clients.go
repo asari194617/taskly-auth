@@ -72,9 +72,8 @@ func isLoopbackRedirectHost(host string) bool {
 }
 
 func (a *app) registeredRedirect(clientID, redirect string) bool {
-	if isMCPPublicClient(clientID) {
-		policy := a.mcpPolicy(clientID)
-		return policy != nil && redirect == policy.redirectURI
+	if policy := a.resourcePolicy(clientID); policy != nil {
+		return policy.redirectAllowed(redirect)
 	}
 	if clientID == a.clientID {
 		return redirect == a.redirectURI
