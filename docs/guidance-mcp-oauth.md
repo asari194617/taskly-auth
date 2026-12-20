@@ -49,3 +49,16 @@ Guidance サーバーは MCP token を検証してから、Taskly の完了状�
 CI の MySQL job はファイルによる実行制限を設けず、すべての PR・main push で実行する。新しい MCP OAuth の statement coverage を80%以上で検査し、既存コードを含む全体値と分けて PR と job summary に表示する。UI の型検査・単体テスト・R2 静的ビルドも既存 CI で実行する。
 
 参照: [OpenAI の認証仕様](https://developers.openai.com/plugins/build/auth)、[MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)、[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)。
+
+## Taskly 本体 MCP
+
+Taskly v2 のリモート MCP では別の固定公開クライアント `taskly-mcp-chatgpt` と scope `taskly:mcp` を使う。両方の認可は独立して有効化できる。Taskly と Guidance の resource・scope・client ID は相互に使えない。
+
+| 環境変数 | 設定 |
+| --- | --- |
+| `OAUTH_TASKLY_MCP_RESOURCE` | Taskly の正確な HTTPS `/mcp` URL |
+| `OAUTH_TASKLY_MCP_REDIRECT_URI` | ChatGPT の管理画面に表示された正確な HTTPS callback |
+
+両方を空にすると無効になる。Taskly の本番 URL は `https://mcp.taskly.iy0306.com/mcp`。QA Compose では対応する `QA_TASKLY_MCP_RESOURCE` と `QA_TASKLY_MCP_REDIRECT_URI` を使う。公開クライアントは PKCE S256 を必須にし、既存の認可同意画面・コードの単回使用・refresh rotation・失効処理を使う。`taskly:mcp` は本人の課題操作とプロフィール操作の権限を表す。Taskly の API は既存の機密クライアントでこの access token をイントロスペクションし、client ID、resource、issuer、scope、期限を検証する。Guidance のバックエンドには Taskly MCP トークンを公開しない。
+
+この拡張は既存の nullable resource カラムを再利用するため追加 DDL は不要。Auth の dev 配備後、Taskly MCP と同じ環境を設定し、認可コード交換と実際のツール呼び出しを確認してから本番設定を有効にする。ChatGPT では OAuth の固定クライアント ID を指定し、管理画面の callback を登録する。callback に `iss` を返す。既存クライアントと同じ方法で管理画面の正確な callback を登録する。

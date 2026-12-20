@@ -1,4 +1,4 @@
-export const consentScopes = ["guidance:read", "guidance:bookmarks:write", "guidance:tasks:write"] as const;
+export const consentScopes = ["guidance:read", "guidance:bookmarks:write", "guidance:tasks:write", "taskly:mcp"] as const;
 export type ConsentScope = typeof consentScopes[number];
 export interface ConsentDetails {
   client_name: string;
@@ -34,7 +34,7 @@ export function parseConsentDetails(value: unknown, allowLoopback = false): Cons
     !redirect || !resource || resource.search ||
     typeof input.csrf_token !== "string" || !opaqueToken.test(input.csrf_token) ||
     !Array.isArray(input.scopes) || input.scopes.length < 1 || input.scopes.length > consentScopes.length ||
-    !input.scopes.includes("guidance:read") || new Set(input.scopes).size !== input.scopes.length ||
+    (input.scopes.includes("taskly:mcp") ? input.scopes.length !== 1 : !input.scopes.includes("guidance:read")) || new Set(input.scopes).size !== input.scopes.length ||
     input.scopes.some((scope) => !consentScopes.includes(scope as ConsentScope))) return null;
   return {
     client_name: input.client_name,

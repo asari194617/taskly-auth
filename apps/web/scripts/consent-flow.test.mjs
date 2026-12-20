@@ -73,3 +73,8 @@ test("decision preserves existing registered query values without requiring an u
   assert.equal(consentRedirectURL({ redirect_uri: `${callback}?connection=other&mode=link&mode=manual&${suffix}` }, registered), null);
   assert.equal(consentRedirectURL({ redirect_uri: `${callback}?connection=example&mode=link&${suffix}` }, registered), null);
 });
+
+ test("accepts the Taskly MCP scope only on its own", () => {
+  assert.deepEqual(parseConsentDetails({ ...details, scopes: ["taskly:mcp"] }).scopes, ["taskly:mcp"]);
+  assert.equal(parseConsentDetails({ ...details, scopes: ["taskly:mcp", "guidance:read"] }), null);
+ });

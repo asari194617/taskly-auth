@@ -9,6 +9,8 @@ import (
 )
 
 const (
+	tasklyMCPClientID  = "taskly-mcp-chatgpt"
+	tasklyMCPScope     = "taskly:mcp"
 	mcpPublicClientID  = "nnct-guidance-chatgpt"
 	mcpBackendClientID = "nnct-guidance-mcp-backend"
 	mcpExchangeGrant   = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -98,4 +100,52 @@ func mcpConsentRedirect(registered, state, issuer, code, failure string) string 
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// Taskly and Guidance use the same consent and PKCE lifecycle with separate
+// client IDs, callback URLs, resources, and scopes.
+type mcpClientPolicy struct {
+	redirectURI, resource, name string
+	scopes                      func(string) (string, bool)
+}
+
+func parseTasklyMCPPolicy(redirect, resource string, production bool) (*mcpClientPolicy, error) {
+	if redirect == "" && resource == "" {
+		return nil, nil
+	}
+	if !validMCPURL(redirect, production) || !validMCPURL(resource, production) {
+		return nil, fmt.Errorf("invalid Taskly MCP policy")
+	}
+	u, _ := url.Parse(resource)
+	if u.Path != "/mcp" || u.RawPath != "" || u.ForceQuery {
+		return nil, fmt.Errorf("invalid Taskly MCP resource")
+	}
+	callback, _ := url.Parse(redirect)
+	if callback.ForceQuery {
+		return nil, fmt.Errorf("invalid Taskly MCP callback")
+	}
+	return &mcpClientPolicy{redirect, resource, "ChatGPT · Taskly", tasklyMCPScopes}, nil
+}
+
+func tasklyMCPScopes(raw string) (string, bool) {
+	if strings.TrimSpace(raw) != tasklyMCPScope {
+		return "", false
+	}
+	return tasklyMCPScope, true
+}
+
+func (a *app) mcpPolicy(client string) *mcpClientPolicy {
+	switch client {
+	case mcpPublicClientID:
+		if a.mcp != nil {
+			return &mcpClientPolicy{a.mcp.redirectURI, a.mcp.resource, "ChatGPT · Taskly企業ガイダンス", mcpScopes}
+		}
+	case tasklyMCPClientID:
+		return a.tasklyMCP
+	}
+	return nil
+}
+
+func isMCPPublicClient(client string) bool {
+	return client == mcpPublicClientID || client == tasklyMCPClientID
 }
