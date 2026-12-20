@@ -258,6 +258,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      id-token: write
     outputs:
       deployed: ${{ steps.release.outputs.deployed }}
     steps:
@@ -285,12 +286,19 @@ jobs:
       - name: Install hybrid-capable OpenSSH
         if: steps.candidate.outputs.current == 'true'
         run: .github/scripts/install-openssh.sh
+      - name: Connect to production tailnet
+        if: steps.candidate.outputs.current == 'true'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:mirai-deploy
       - name: Deploy and verify the API
         id: release
         if: steps.candidate.outputs.current == 'true'
         env:
           IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
-          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_HOST: ${{ vars.MIRAI_TAILNET_HOST }}
           PROD_USER: ${{ secrets.PROD_USER }}
           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
           PROD_SSH_HOST_KEY: ${{ secrets.PROD_SSH_HOST_KEY }}
