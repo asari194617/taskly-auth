@@ -25,7 +25,7 @@ type authorizationRequest struct {
 func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 	authMethods := []string{"client_secret_basic"}
 	grants := []string{"authorization_code", "refresh_token"}
-	scopes := []string{"taskly:login"}
+	scopes := []string{tasklyLoginScope}
 	registry := a.registrySnapshot()
 	if registry.hasExchange() {
 		grants = append(grants, mcpExchangeGrant)
@@ -69,7 +69,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, 400, "invalid_target")
 			return
 		}
-		if !a.registeredRedirect(q.Get("client_id"), q.Get("redirect_uri")) || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengePattern.MatchString(q.Get("code_challenge")) || len(q.Get("state")) < 16 || len(q.Get("state")) > 1024 || q.Get("scope") != "taskly:login" {
+		if !a.registeredRedirect(q.Get("client_id"), q.Get("redirect_uri")) || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengePattern.MatchString(q.Get("code_challenge")) || len(q.Get("state")) < 16 || len(q.Get("state")) > 1024 || q.Get("scope") != tasklyLoginScope {
 			oauthError(w, 400, "invalid_request")
 			return
 		}
@@ -421,7 +421,7 @@ func (a *app) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, clientID, scope, _, ok := a.accessToken(r.Context(), parts[1])
-	if !ok || !a.legacyLoginClient(clientID) || scope != "taskly:login" {
+	if !ok || !a.legacyLoginClient(clientID) || scope != tasklyLoginScope {
 		oauthError(w, 401, "invalid_token")
 		return
 	}

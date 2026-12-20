@@ -9,7 +9,6 @@ import (
 
 const (
 	tasklyMCPClientID  = "taskly-mcp-chatgpt"
-	tasklyMCPScope     = "taskly:mcp"
 	mcpPublicClientID  = "nnct-guidance-chatgpt"
 	mcpBackendClientID = "nnct-guidance-mcp-backend"
 	mcpExchangeGrant   = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -84,11 +83,7 @@ func mcpConsentRedirect(registered, state, issuer, code, failure string) string 
 // Legacy environment variables remain a one-time compatibility source until
 // an operator saves the first registry document.
 func guidanceResourceClient(redirect, resource, principal string) resourceClient {
-	return resourceClient{ClientID: mcpPublicClientID, Name: "ChatGPT · Taskly企業ガイダンス", Resource: resource, RedirectURIs: []string{redirect}, IntrospectionClientID: principal, RequiredScopes: []string{"guidance:read"}, Scopes: map[string]scopeDescription{
-		"guidance:read":            {"企業情報・配布資料・会場マップ・自分のガイダンスタスクを確認する", "View company information, handouts, venue maps, and your guidance tasks"},
-		"guidance:bookmarks:write": {"「気になる」企業を追加・削除する", "Add or remove companies from your favorites"},
-		"guidance:tasks:write":     {"自分のガイダンスタスクの完了状態を変更する", "Change completion of your guidance tasks"},
-	}}
+	return resourceClient{ClientID: mcpPublicClientID, Name: "ChatGPT · Taskly企業ガイダンス", Resource: resource, RedirectURIs: []string{redirect}, IntrospectionClientID: principal, RequiredScopes: []string{guidanceReadScope}, Scopes: builtInScopeDescriptions(guidanceReadScope, guidanceBookmarkScope, guidanceTaskWriteScope)}
 }
 
 func parseTasklyMCPPolicy(redirect, resource string, production bool) (*resourceClient, error) {
@@ -102,14 +97,14 @@ func parseTasklyMCPPolicy(redirect, resource string, production bool) (*resource
 	if u.Path != "/mcp" || u.RawPath != "" {
 		return nil, fmt.Errorf("invalid Taskly MCP resource")
 	}
-	return &resourceClient{ClientID: tasklyMCPClientID, Name: "ChatGPT · Taskly", Resource: resource, RedirectURIs: []string{redirect}, RequiredScopes: []string{tasklyMCPScope}, Scopes: map[string]scopeDescription{tasklyMCPScope: {"自分の課題の参照・作成・更新・削除と、自分のプロフィールの参照・表示名・通知言語の変更", "View, create, update and delete your tasks, view your profile, and change your display name and notification language"}}}, nil
+	return &resourceClient{ClientID: tasklyMCPClientID, Name: "ChatGPT · Taskly", Resource: resource, RedirectURIs: []string{redirect}, RequiredScopes: []string{tasklyMCPScope}, Scopes: builtInScopeDescriptions(tasklyMCPScope)}, nil
 }
 
 func (a *app) legacyRegistry() resourceRegistry {
 	registry := resourceRegistry{Clients: map[string]resourceClient{}, Backends: map[string]resourceBackend{}}
 	if a.mcp != nil {
 		registry.Clients[mcpPublicClientID] = guidanceResourceClient(a.mcp.redirectURI, a.mcp.resource, mcpBackendClientID)
-		registry.Backends[mcpBackendClientID] = resourceBackend{ClientID: mcpBackendClientID, SecretSHA256: secretDigest(a.mcp.backendSecret), Exchanges: []resourceExchange{{ParentClientID: mcpPublicClientID, TargetResource: a.mcp.tasklyResource, TargetIntrospectionClientID: a.clientID, Scopes: map[string][]string{"guidance:tasks:read": {"guidance:read"}, "guidance:tasks:write": {"guidance:tasks:write"}}}}}
+		registry.Backends[mcpBackendClientID] = resourceBackend{ClientID: mcpBackendClientID, SecretSHA256: secretDigest(a.mcp.backendSecret), Exchanges: []resourceExchange{{ParentClientID: mcpPublicClientID, TargetResource: a.mcp.tasklyResource, TargetIntrospectionClientID: a.clientID, Scopes: map[string][]string{guidanceTaskReadScope: {guidanceReadScope}, guidanceTaskWriteScope: {guidanceTaskWriteScope}}}}}
 	}
 	if a.tasklyMCP != nil {
 		c := *a.tasklyMCP

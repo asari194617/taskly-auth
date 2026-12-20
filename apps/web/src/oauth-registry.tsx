@@ -1,7 +1,7 @@
 import "./style.css";
 import "@charcoal-ui/react/dist/index.css";
 import "./oauth-registry.css";
-import { Button, CharcoalProvider, Checkbox, Clickable, DropdownMenuItem, DropdownSelector, TextArea, TextField } from "@charcoal-ui/react";
+import { Button, CharcoalProvider, Checkbox, Clickable, DropdownMenuItem, DropdownSelector, Modal, ModalAlign, ModalBody, ModalButtons, ModalHeader, TextArea, TextField } from "@charcoal-ui/react";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState, type FormEvent } from "react";
 import { request, json } from "./api";
@@ -9,7 +9,7 @@ import { AuthHeader } from "./auth-header";
 import { AuthFooter } from "./auth-footer";
 import { LocaleRoot, tr, useLocale } from "./i18n";
 import { BusyLabel, LoadingStatus } from "./loading";
-import { scopeDocument, scopeEntry, scopeJSON, scopeSelection, type Scope, type ScopeDraft, type ScopeEntry } from "./oauth-registry-scopes";
+import { availableScopeChoices, scopeChoices, scopeDocument, scopeEntry, scopeSelection, type Scope, type ScopeChoice, type ScopeDefinition, type ScopeEntry, type ScopeSelection } from "./oauth-registry-scopes";
 interface Client {
   client_id: string; name: string; resource: string; redirect_uris: string[];
   scopes: Record<string, Scope>; required_scopes: string[] | null; introspection_client_id: string;
@@ -20,10 +20,10 @@ interface Exchange {
 interface Backend { client_id: string; exchanges?: Exchange[] }
 interface Registry {
   revision: number; clients: Record<string, Client>; backends: Record<string, Backend>;
-  confidential_clients: string[]; legacy_introspection_client_id: string;
+  confidential_clients: string[]; legacy_introspection_client_id: string; scope_catalog?: ScopeDefinition[];
 }
 interface ClientDraft {
-  key: string; client: Client; existing: boolean; redirects: string; scopes: ScopeDraft;
+  key: string; client: Client; existing: boolean; redirects: string; scopes: ScopeSelection;
   confidential: boolean; originallyConfidential: boolean; secret: string;
 }
 interface BackendDraft { key: string; backend: Backend; existing: boolean; exchanges: string; secret: string }
@@ -52,35 +52,25 @@ function RegistryTextArea({ label, value, onChange, code = false, placeholder }:
     spellCheck={false} className={code ? "registry-code" : undefined} placeholder={placeholder} />;
 }
 
-interface ScopeChoice { key: string; name: string; labels: Scope; source: string }
-
-function registeredScopes(registry: Registry, resource: string): ScopeChoice[] {
-  return Object.values(registry.clients).filter((client) => client.resource === resource)
-    .flatMap((client) => Object.entries(client.scopes).map(([name, labels]) => ({
-      key: `${client.client_id}:${name}`, name, labels, source: client.name,
-    })));
-}
-
-function ScopeCard({ entry, index, update, remove }: {
-  entry: ScopeEntry; index: number; update: (value: ScopeEntry) => void; remove: () => void;
+function ScopeCard({ entry, update, remove }: {
+  entry: ScopeEntry; update: (value: ScopeEntry) => void; remove: () => void;
 }) {
-  const [editing, setEditing] = useState(!entry.name || !entry.ja || !entry.en);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   function field<K extends keyof ScopeEntry>(key: K, value: ScopeEntry[K]) {
     update({ ...entry, [key]: value }); setError("");
   }
   function finishEditing() {
     try {
-      scopeDocument({ mode: "selection", entries: [entry], requiredOrder: [] });
+      scopeDocument({ entries: [entry], requiredOrder: [] });
       setEditing(false); setError("");
     } catch {
-      setError(tr("スコープ名と日英の説明を確認してください。", "Check the scope name and descriptions in both languages."));
+      setError(tr("日英の説明を確認してください。", "Check the descriptions in both languages."));
     }
   }
   return <fieldset className="registry-scope-card">
-    <legend>{entry.name || tr(`新規スコープ ${index + 1}`, `New scope ${index + 1}`)}</legend>
+    <legend>{entry.name}</legend>
     {editing ? <>
-      <TextField label={tr("スコープ名", "Scope name")} showLabel value={entry.name} onChange={(value) => field("name", value)} placeholder="service:read" spellCheck={false} required />
       <div className="registry-scope-labels">
         <TextField label={tr("同意画面の説明（日本語）", "Consent description (Japanese)")} showLabel value={entry.ja} onChange={(value) => field("ja", value)} required />
         <TextField label={tr("同意画面の説明（英語）", "Consent description (English)")} showLabel value={entry.en} onChange={(value) => field("en", value)} required />
@@ -97,68 +87,75 @@ function ScopeCard({ entry, index, update, remove }: {
   </fieldset>;
 }
 
-function ScopeEditor({ draft, choices, update }: {
-  draft: ScopeDraft; choices: ScopeChoice[]; update: (value: ScopeDraft, contentChanged?: boolean) => void;
+function ScopePicker({ choices, entries, add, close }: {
+  choices: ScopeChoice[]; entries: ScopeEntry[]; add: (choices: ScopeChoice[]) => void; close: () => void;
 }) {
-  const [choiceKey, setChoiceKey] = useState("");
-  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const available = availableScopeChoices(choices, entries, "");
+  const matching = availableScopeChoices(choices, entries, query);
+  const limit = 32 - entries.length;
 
-  function switchMode() {
-    try {
-      if (draft.mode === "selection") update(scopeJSON(draft), false);
-      else {
-        const { scopes, required } = scopeDocument(draft);
-        update(scopeSelection(scopes, required), false);
-      }
-      setError("");
-    } catch {
-      setError(tr("スコープ名、説明、必須スコープの内容を確認してください。", "Check scope names, descriptions and required scopes."));
-    }
-  }
+  return <Modal title={tr("スコープを追加", "Add scopes")} size="M" scroll="inside" isOpen onClose={close} isDismissable closeButtonAriaLabel={tr("閉じる", "Close")}>
+    <ModalHeader />
+    <ModalBody>
+      <ModalAlign>
+        <div className="registry-scope-picker">
+          <TextField label={tr("スコープを検索", "Search scopes")} showLabel autoFocus value={query} onChange={setQuery}
+            placeholder={tr("スコープ名・説明で検索", "Search by name or description")} spellCheck={false} />
+          <div className="registry-scope-options">
+            {matching.map((choice) => <Checkbox key={choice.name} checked={selected.includes(choice.name)}
+              disabled={!selected.includes(choice.name) && selected.length >= limit}
+              onChange={(checked) => setSelected((names) => checked ? [...names, choice.name] : names.filter((name) => name !== choice.name))}>
+              <span className="registry-scope-option">
+                <strong>{choice.name}</strong>
+                <span>{tr(choice.labels.ja, choice.labels.en)}</span>
+                <small>{choice.service === "taskly" ? "Taskly" : choice.service === "guidance" ? tr("Taskly 企業ガイダンス", "Taskly Company Guidance") : choice.service}</small>
+              </span>
+            </Checkbox>)}
+            {matching.length === 0 && <p className="registry-scope-note" role="status">{query.trim() ? tr("一致するスコープがありません。", "No matching scopes.") : tr("追加できるスコープがありません。", "No scopes available to add.")}</p>}
+          </div>
+        </div>
+      </ModalAlign>
+    </ModalBody>
+    <ModalButtons>
+      <Button type="button" variant="Primary" fullWidth disabled={selected.length === 0} onClick={() => add(available.filter((choice) => selected.includes(choice.name)))}>
+        {tr(`${selected.length} 件を追加`, `Add ${selected.length} scopes`)}
+      </Button>
+      <Button type="button" fullWidth onClick={close}>{tr("キャンセル", "Cancel")}</Button>
+    </ModalButtons>
+  </Modal>;
+}
 
-  function change(value: ScopeDraft) { update(value); setError(""); }
-  function changeEntries(entries: ScopeEntry[]) {
-    if (draft.mode === "selection") change({ ...draft, entries });
-  }
-  const entries = draft.mode === "selection" ? draft.entries : [];
-  const available = draft.mode === "selection" ? choices.filter((choice) => !entries.some((entry) => entry.name === choice.name)) : [];
-  const choice = available.find((item) => item.key === choiceKey);
+function ScopeEditor({ draft, choices, update }: {
+  draft: ScopeSelection; choices: ScopeChoice[]; update: (value: ScopeSelection) => void;
+}) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const { entries } = draft;
+  function changeEntries(entries: ScopeEntry[]) { update({ ...draft, entries }); }
+  const available = availableScopeChoices(choices, entries, "");
 
   return <div className="registry-scopes">
     <div className="registry-scope-heading">
       <h3>{tr("スコープ", "Scopes")}</h3>
-      <Button type="button" onClick={switchMode}>{draft.mode === "selection" ? tr("JSON で編集", "Edit JSON") : tr("選択画面に戻る", "Back to selection")}</Button>
+      <Button type="button" disabled={available.length === 0 || entries.length >= 32} onClick={() => setPickerOpen(true)}>{tr("スコープを追加", "Add scopes")}</Button>
     </div>
-    {draft.mode === "json" ? <div className="registry-scope-fields">
-      <RegistryTextArea label={tr("スコープと同意画面の説明（JSON）", "Scopes and consent descriptions (JSON)")} code value={draft.scopes}
-        onChange={(scopes) => change({ ...draft, scopes })} placeholder={'{"service:read": {"ja": "閲覧する", "en": "Read"}}'} />
-      <RegistryTextArea label={tr("必須スコープ（1 行に 1 件）", "Required scopes (one per line)")} value={draft.required} onChange={(required) => change({ ...draft, required })} />
-    </div> : <>
-      <p className="registry-scope-note">{tr("このクライアントに許可するスコープを設定し、必ず要求するものにチェックを入れます。", "Choose the scopes this client may request, and mark any that are required.")}</p>
-      {available.length > 0 && <div className="registry-scope-picker">
-        <DropdownSelector className="registry-scope-select" label={tr("このサービスの登録済みスコープ", "Registered scopes for this service")} showLabel
-          value={choice ? choiceKey : ""} onChange={setChoiceKey}>
-          {[<DropdownMenuItem key="placeholder" value="">{tr("スコープを選択", "Select a scope")}</DropdownMenuItem>,
-            ...available.map((item) => <DropdownMenuItem key={item.key} value={item.key}>{`${item.name} (${item.source})`}</DropdownMenuItem>)]}
-        </DropdownSelector>
-        <Button type="button" disabled={!choice} onClick={() => {
-          if (!choice) return;
-          changeEntries([...entries, scopeEntry(choice.name, choice.labels)]); setChoiceKey("");
-        }}>{tr("追加", "Add")}</Button>
-      </div>}
-      <div className="registry-scope-list" aria-label={tr("許可するスコープ", "Allowed scopes")}>
-        {entries.map((entry, index) => <ScopeCard key={entry.key} entry={entry} index={index}
-          update={(value) => changeEntries(entries.map((item) => item.key === value.key ? value : item))}
-          remove={() => changeEntries(entries.filter((item) => item.key !== entry.key))} />)}
-      </div>
-      <Button type="button" onClick={() => changeEntries([...entries, scopeEntry("", { ja: "", en: "" })])}>{tr("新しいスコープを追加", "Add new scope")}</Button>
-    </>}
-    {error && <p className="message error" role="alert">{error}</p>}
+    <p className="registry-scope-note">{tr("このクライアントに許可するスコープを選び、必ず要求するものにチェックを入れます。", "Select the scopes this client may request, and mark any that are required.")}</p>
+    <div className="registry-scope-list" aria-label={tr("許可するスコープ", "Allowed scopes")}>
+      {entries.map((entry) => <ScopeCard key={entry.key} entry={entry}
+        update={(value) => changeEntries(entries.map((item) => item.key === value.key ? value : item))}
+        remove={() => changeEntries(entries.filter((item) => item.key !== entry.key))} />)}
+      {entries.length === 0 && <p className="registry-scope-note">{tr("スコープが選択されていません。", "No scopes selected.")}</p>}
+    </div>
+    {pickerOpen && <ScopePicker choices={choices} entries={entries} close={() => setPickerOpen(false)} add={(selected) => {
+      changeEntries([...entries, ...selected.map((choice) => scopeEntry(choice.name, choice.labels))]);
+      setPickerOpen(false);
+    }} />}
   </div>;
 }
 
 function ClientEditor({ draft, update, introspectors, scopeChoices }: {
-  draft: ClientDraft; update: (draft: ClientDraft, contentChanged?: boolean) => void; introspectors: string[]; scopeChoices: ScopeChoice[];
+  draft: ClientDraft; update: (draft: ClientDraft) => void; introspectors: string[]; scopeChoices: ScopeChoice[];
 }) {
   const { client } = draft;
   const introspectionChoices = introspectors.includes(client.introspection_client_id) ? introspectors : [client.introspection_client_id, ...introspectors];
@@ -172,7 +169,7 @@ function ClientEditor({ draft, update, introspectors, scopeChoices }: {
       {Array.from(new Set(introspectionChoices)).map((id) => <DropdownMenuItem key={id} value={id}>{id}</DropdownMenuItem>)}
     </DropdownSelector>
     <RegistryTextArea label={tr("コールバック URI（1 行に 1 件）", "Callback URIs (one per line)")} value={draft.redirects} onChange={(redirects) => update({ ...draft, redirects })} />
-    <ScopeEditor key={draft.key} draft={draft.scopes} choices={scopeChoices} update={(scopes, contentChanged) => update({ ...draft, scopes }, contentChanged)} />
+    <ScopeEditor key={draft.key} draft={draft.scopes} choices={scopeChoices} update={(scopes) => update({ ...draft, scopes })} />
     <DropdownSelector label={tr("クライアント認証方式", "Client authentication")} showLabel
       value={draft.confidential ? "secret" : "public"} onChange={(value) => update({ ...draft, confidential: value === "secret", secret: "" })}>
       <DropdownMenuItem value="public">{tr("公開クライアント（PKCE）", "Public client (PKCE)")}</DropdownMenuItem>
@@ -237,9 +234,9 @@ function RegistryApp() {
   }, [dirty]);
 
   function changed() { setDirty(true); setConfirm(false); setError(""); setMessage(""); }
-  function updateClient(value: ClientDraft, contentChanged = true) {
+  function updateClient(value: ClientDraft) {
     setClients((items) => items.map((item) => item.key === value.key ? value : item));
-    if (contentChanged) changed();
+    changed();
   }
   function updateBackend(value: BackendDraft) { setBackends((items) => items.map((item) => item.key === value.key ? value : item)); changed(); }
   function addClient() {
@@ -327,7 +324,7 @@ function RegistryApp() {
               {backends.map((draft) => <Clickable key={draft.key} type="button" className="registry-item" aria-pressed={selected === draft.key} onClick={() => setSelected(draft.key)}><strong>{draft.backend.client_id || tr("新規バックエンド", "New backend")}</strong><span>{tr("イントロスペクション", "Introspection")}</span></Clickable>)}
             </aside>
             <section className="registry-editor">
-              {activeClient && <><h2>{tr("OAuth クライアントの設定", "OAuth client settings")}</h2><ClientEditor draft={activeClient} update={updateClient} introspectors={[base.legacy_introspection_client_id, ...backends.map((draft) => draft.backend.client_id).filter(Boolean)]} scopeChoices={registeredScopes(base, activeClient.client.resource)} /></>}
+              {activeClient && <><h2>{tr("OAuth クライアントの設定", "OAuth client settings")}</h2><ClientEditor draft={activeClient} update={updateClient} introspectors={[base.legacy_introspection_client_id, ...backends.map((draft) => draft.backend.client_id).filter(Boolean)]} scopeChoices={scopeChoices(base.scope_catalog ?? [], Object.values(base.clients), activeClient.client.resource, activeClient.client.client_id)} /></>}
               {activeBackend && <><h2>{tr("バックエンドの設定", "Backend settings")}</h2><BackendEditor draft={activeBackend} update={updateBackend} /></>}
               {!activeClient && !activeBackend && <div className="registry-empty"><h2>{tr("登録の詳細", "Registration details")}</h2><p>{tr("左の一覧から登録を選択するか、新しい登録を追加してください。", "Select a registration from the list or add a new one.")}</p></div>}
               {(activeClient || activeBackend) && <Button type="button" onClick={() => remove(selected)}>{tr("この登録を削除", "Remove this registration")}</Button>}
