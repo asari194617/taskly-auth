@@ -53,9 +53,12 @@ def latest_message():
 
 
 def main():
-    assert b"/qa/start" in request("/", 200)[1]
+    _, home = request("/", 200)
+    assert b"/qa/start" in home
+    assert b"qa-login@nagaoka-ct.ac.jp" in home
+    assert b"qa-oauth-admin@nagaoka-ct.ac.jp" in home
     assert b'id="app"' in request("/login", 200)[1]
-    assert b'href="/qa/sentry"' in request("/", 200)[1]
+    assert b'href="/qa/sentry"' in home
     assert b'id="send-sentry-test"' in request("/qa/sentry", 200)[1]
     request("/qa-sentry.html", 404)
     request("/theme-init.js", 200)
