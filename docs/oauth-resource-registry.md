@@ -72,3 +72,16 @@ API は `oauth_resource_registry` を起動時に作成します。従来の認�
 以前の Auth へ切り戻す場合は新たに追加したサービスの登録を解除してその資格情報を失効させ、旧版が理解できる既存の環境設定に戻します。Auth UI も対応するバージョンへ切り戻します。レジストリのテーブルは保持します。
 
 仕様参照: [Resource Indicators](https://www.rfc-editor.org/rfc/rfc8707.html)、[Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html)、[Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html)。
+
+## Web 管理画面
+
+Auth UI の `/oauth-registry` から登録を管理できます。OAuth 管理者権限は Auth 実行環境から明示的に付与・取り消します。ユーザー ID または登録メールアドレスを指定できます。
+
+```sh
+docker exec taskly-auth-auth-1 /usr/local/bin/auth oauth-registry grant-admin user@example.com
+docker exec taskly-auth-auth-1 /usr/local/bin/auth oauth-registry revoke-admin user@example.com
+```
+
+管理者は Auth アカウントでログインし、サービス名、resource、コールバック、スコープ、必須スコープ、イントロスペクションのバックエンド、トークン交換規則を編集できます。保存にはセッションに結び付いた追加認証（有効期間 5 分）が必要です。既存のシークレットは取得できません。新しい値を入力した場合にのみ SHA-256 で保存し、公開クライアントへ切り替える場合はシークレットが削除されます。既存のシークレットを維持するには空欄のまま保存します。
+
+同じ revision を基にした変更のみ適用できます。変更・削除された登録の発行済みトークンと保留中の認可は失効します。管理者権限を失ったアカウント、ブロック・削除されたアカウント、失効したセッションは変更できません。

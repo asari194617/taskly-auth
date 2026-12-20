@@ -404,6 +404,9 @@ function LoginApp() {
 }
 
 const securitySection: SecurityDetailSection | null = securityDetailSection(new URLSearchParams(location.search).get("section"));
+const registryVerification = new URLSearchParams(location.search).get("section") === "oauth-registry";
+const verificationDestination = registryVerification ? "/oauth-registry" : securityDetailURL(securitySection);
+const verificationLogin = registryVerification ? "/login?next=oauth-registry" : securityLoginURL(securitySection);
 
 function SecurityMfaApp() {
   const locale = useLocale();
@@ -422,14 +425,14 @@ function SecurityMfaApp() {
   }, [locale]);
 
   useEffect(() => {
-    if (!securitySection) { location.replace("/security"); return; }
+    if (!securitySection && !registryVerification) { location.replace("/security"); return; }
     async function loadStatus() {
       try {
         const response = await request("/auth/security/step-up/status");
-        if (response.status === 401) { location.assign(securityLoginURL(securitySection)); return; }
+        if (response.status === 401) { location.assign(verificationLogin); return; }
         if (!response.ok) throw new Error("status unavailable");
         const value = await json<StepUpStatus>(response);
-        if (!value.required || value.verified) { location.replace(securityDetailURL(securitySection)); return; }
+        if ((!registryVerification && !value.required) || value.verified) { location.replace(verificationDestination); return; }
         const methods = value.methods.filter((candidate) => candidate === "email" || candidate === "totp" || candidate === "recovery");
         if (methods.length === 0) throw new Error("no verification method");
         setStatus({ ...value, methods });
@@ -442,13 +445,13 @@ function SecurityMfaApp() {
   }, []);
 
   async function sendCode() {
-    if (!securitySection || !status?.methods.includes("email") || busy) return;
+    if ((!securitySection && !registryVerification) || !status?.methods.includes("email") || busy) return;
     setBusyAction("send"); setError(""); setNotice("");
     try {
       const response = await request("/auth/security/step-up/request-code", {});
       if (response.status === 401) {
         const payload = await json<{ error?: string }>(response).catch((): { error?: string } => ({}));
-        if (payload.error === "login_required") { location.assign(securityLoginURL(securitySection)); return; }
+        if (payload.error === "login_required") { location.assign(verificationLogin); return; }
       }
       if (!response.ok) throw new Error(tr("確認コードを送信できませんでした。しばらくしてからお試しください。", "Could not send a verification code. Please try again later."));
       setSent(true);
@@ -460,18 +463,18 @@ function SecurityMfaApp() {
 
   async function verify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!securitySection || !status?.methods.includes(method) || busy) return;
+    if ((!securitySection && !registryVerification) || !status?.methods.includes(method) || busy) return;
     setBusyAction("verify"); setError(""); setNotice("");
     try {
       const response = await request("/auth/security/step-up/verify", { method, code });
       if (!response.ok) {
         const payload = await json<{ error?: string }>(response).catch((): { error?: string } => ({}));
-        if (response.status === 401 && payload.error === "login_required") { location.assign(securityLoginURL(securitySection)); return; }
+        if (response.status === 401 && payload.error === "login_required") { location.assign(verificationLogin); return; }
         throw new Error(payload.error === "rate_limited"
           ? tr("試行回数の上限です。時間をおいてください。", "Too many attempts. Please try again later.")
           : tr("コードを確認できませんでした。入力内容と有効期限を確認してください。", "Could not verify the code. Check the code and its expiration time."));
       }
-      location.replace(securityDetailURL(securitySection));
+      location.replace(verificationDestination);
     } catch (cause) {
       setError(cause instanceof Error && !(cause instanceof TypeError) ? cause.message : tr("本人確認を完了できませんでした。", "Could not complete verification."));
     } finally { setBusyAction(null); }
@@ -479,9 +482,9 @@ function SecurityMfaApp() {
 
   return <CharcoalProvider><main>
     <AuthHeader />
-    <p className="eyebrow">{tr("認証設定", "Security settings")}</p>
+    <p className="eyebrow">{registryVerification ? tr("OAuth 管理", "OAuth administration") : tr("認証設定", "Security settings")}</p>
     <h1>{tr("2段階認証", "Two-factor authentication")}</h1>
-    <p>{tr("認証設定を変更する前に本人確認をしてください。確認後5分間、設定を変更できます。", "Verify your identity before changing authentication settings. You can make changes for five minutes afterward.")}</p>
+    <p>{tr("設定を変更する前に本人確認をしてください。確認後5分間、設定を変更できます。", "Verify your identity before changing settings. You can make changes for five minutes afterward.")}</p>
     {loading && !error && <LoadingStatus>{tr("追加認証の状態を読み込んでいます。", "Loading verification status.")}</LoadingStatus>}
     <MfaFeedback error={error} notice={notice} />
     {status && <>
@@ -492,7 +495,7 @@ function SecurityMfaApp() {
         <div className="actions"><Button id="submit" type="submit" variant="Primary" fullWidth disabled={busy}><BusyLabel busy={busyAction === "verify"}>{tr("確認する", "Verify")}</BusyLabel></Button></div>
       </form>}
     </>}
-    <p className="footer-note"><a href="/security">{tr("認証設定に戻る", "Back to security settings")}</a></p>
+    <p className="footer-note"><a href={registryVerification ? "/oauth-registry" : "/security"}>{registryVerification ? tr("OAuth 管理に戻る", "Back to OAuth administration") : tr("認証設定に戻る", "Back to security settings")}</a></p>
     <AuthFooter />
   </main></CharcoalProvider>;
 }

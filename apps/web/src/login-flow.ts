@@ -25,7 +25,7 @@ export function parseLoginMfaMethods(value: unknown): LoginFactorMethod[] | null
 export interface LoginFlow {
   email: string;
   requestID: string;
-  next: "" | "passkeys" | "security" | "profile" | "login-history";
+  next: "" | "passkeys" | "security" | "profile" | "login-history" | "oauth-registry";
   nextSection: SecurityDetailSection | "";
   challenge: string;
   mfaMethods?: LoginFactorMethod[];
@@ -80,7 +80,7 @@ export function startFlow(search: string, storage: Storage): LoginFlow | null {
   const requestID = params.get("request_id") ?? "";
   if (params.get("error") === "authorization_expired" || (requestID && storage.getItem(forwardedRequestPrefix + requestID))) return null;
   const next = params.get("next");
-  const management = !requestID && (next === "passkeys" || next === "security" || next === "profile" || next === "login-history") ? next : "";
+  const management = !requestID && (next === "passkeys" || next === "security" || next === "profile" || next === "login-history" || next === "oauth-registry") ? next : "";
   if (!requestID && !next) {
     const previous = loadFlow(storage);
     if (previous) {
@@ -107,7 +107,7 @@ export function loadFlow(storage: Storage): LoginFlow | null {
   try {
     const value = JSON.parse(storage.getItem(key) ?? "null") as LoginFlow | null;
     if (!value || typeof value.email !== "string" || typeof value.challenge !== "string" ||
-        typeof value.requestID !== "string" || !["", "passkeys", "security", "profile", "login-history"].includes(value.next)) return null;
+        typeof value.requestID !== "string" || !["", "passkeys", "security", "profile", "login-history", "oauth-registry"].includes(value.next)) return null;
     if (!parseLoginMfaMethods(value.mfaMethods) || !parseLoginMethods(value.loginMethods)) return null;
     if (value.mailCodeDelivery !== undefined && value.mailCodeDelivery !== "requested" && value.mailCodeDelivery !== "failed") return null;
     if (value.methodStep !== undefined && !isLoginMethodStep(value.methodStep)) return null;

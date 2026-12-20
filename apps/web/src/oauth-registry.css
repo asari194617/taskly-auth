@@ -1,0 +1,28 @@
+.registry-page { width: 100%; max-width: 1050px; margin: 0 auto; }
+.registry-page main.registry-main { max-width: none; padding: clamp(20px, 4vw, 40px); }
+.registry-heading { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.registry-revision { font-size: 13px; color: var(--charcoal-color-text-secondary-default); }
+.registry-form { border: 0; margin: 0; padding: 0; min-width: 0; }
+.registry-workspace { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 28px; }
+.registry-list { min-width: 0; }
+.registry-list-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 12px; }
+.registry-list-title:not(:first-child) { margin-top: 28px; }
+.registry-list-title h2, .registry-editor h2 { font-size: 16px; margin: 0; }
+.registry-item, .registry-builtin { display: grid; width: 100%; text-align: left; gap: 5px; padding: 12px 14px; margin-bottom: 6px; border: 1px solid var(--charcoal-color-border-secondary); border-radius: 8px; color: inherit; background: var(--charcoal-color-background-default); font: inherit; overflow-wrap: anywhere; }
+.registry-item { cursor: pointer; }
+.registry-item[aria-pressed="true"] { border-color: var(--charcoal-color-border-focus-1); background: var(--charcoal-color-background-secondary); }
+.registry-item:focus-visible, .registry-field :focus-visible { outline: 2px solid var(--charcoal-color-border-focus-1); outline-offset: 2px; }
+.registry-item strong, .registry-builtin strong { font-size: 14px; }
+.registry-item span, .registry-builtin span { font-size: 12px; color: var(--charcoal-color-text-secondary-default); }
+.registry-editor { padding: 20px; border: 1px solid var(--charcoal-color-border-secondary); border-radius: 12px; min-width: 0; }
+.registry-fields { display: grid; gap: 16px; margin-top: 20px; }
+.registry-field { display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
+.registry-field select, .registry-field input, .registry-field textarea { width: 100%; min-width: 0; border: 1px solid var(--charcoal-color-border-default); background: var(--charcoal-color-background-default); color: inherit; font: inherit; font-weight: 400; padding: 10px 12px; border-radius: 8px; min-height: 44px; }
+.registry-field textarea { resize: vertical; }
+.registry-field .registry-code { font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.5; }
+.registry-empty { padding: 24px 0; color: var(--charcoal-color-text-secondary-default); }
+.registry-save { display: grid; gap: 16px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--charcoal-color-border-secondary); }
+.registry-save label { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.5; }
+.registry-save input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
+.registry-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 720px) { .registry-workspace { grid-template-columns: 1fr; gap: 20px; } .registry-editor { padding: 16px; } }
