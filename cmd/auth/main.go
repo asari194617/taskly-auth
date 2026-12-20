@@ -190,6 +190,8 @@ func main() {
 	api.HandleFunc("GET /auth/login/restart", a.loginRestartStatus)
 	api.HandleFunc("POST /auth/login", a.login)
 	api.HandleFunc("POST /auth/logout", a.logout)
+	api.HandleFunc("GET /auth/oauth-registry", a.oauthRegistryView)
+	api.HandleFunc("POST /auth/oauth-registry", a.oauthRegistrySave)
 	api.HandleFunc("GET /auth/profile", a.profile)
 	api.HandleFunc("GET /auth/login-history", a.loginHistory)
 	api.HandleFunc("GET /auth/login-history/export", a.exportLoginHistory)

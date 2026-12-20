@@ -27,7 +27,10 @@ func (a *app) ensureResourceRegistry(ctx context.Context) error {
 	if _, err := a.db.ExecContext(ctx, resourceRegistryTable); err != nil {
 		return err
 	}
-	_, err := a.db.ExecContext(ctx, `INSERT IGNORE INTO oauth_resource_registry (id,revision) VALUES (1,0)`)
+	if _, err := a.db.ExecContext(ctx, `INSERT IGNORE INTO oauth_resource_registry (id,revision) VALUES (1,0)`); err != nil {
+		return err
+	}
+	_, err := a.db.ExecContext(ctx, registryAdminTable)
 	return err
 }
 
@@ -90,9 +93,6 @@ func (a *app) lockRegistryRevision(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (a *app) replaceRegistry(ctx context.Context, doc registryDocument) (uint64, error) {
-	if err := doc.resourceRegistry.validate(a.clientID, a.publicClients, a.production); err != nil {
-		return 0, err
-	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -102,8 +102,21 @@ func (a *app) replaceRegistry(ctx context.Context, doc registryDocument) (uint64
 	if err != nil {
 		return 0, err
 	}
+	revision, err := a.replaceRegistryInTx(ctx, tx, current, doc)
+	if err != nil {
+		return 0, err
+	}
+	return revision, tx.Commit()
+}
+
+var errRegistryRevision = errors.New("OAuth registry revision changed; export the current document before applying")
+
+func (a *app) replaceRegistryInTx(ctx context.Context, tx *sql.Tx, current, doc registryDocument) (uint64, error) {
 	if doc.Revision != current.Revision {
-		return 0, errors.New("OAuth registry revision changed; export the current document before applying")
+		return 0, errRegistryRevision
+	}
+	if err := doc.resourceRegistry.validate(a.clientID, a.publicClients, a.production); err != nil {
+		return 0, err
 	}
 	changed := map[string]bool{}
 	for id, old := range current.Clients {
@@ -145,20 +158,20 @@ func (a *app) replaceRegistry(ctx context.Context, doc registryDocument) (uint64
 		return 0, err
 	}
 	revision := current.Revision + 1
-	if _, err = tx.ExecContext(ctx, `UPDATE oauth_resource_registry SET revision=?,configuration=? WHERE id=1`, revision, encoded); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE oauth_resource_registry SET revision=?,configuration=? WHERE id=1`, revision, encoded); err != nil {
 		return 0, err
 	}
 	return revision, nil
 }
 
 // The command is available only to operators with access to the Auth runtime
-// and DB credentials. It does not register an administrative HTTP endpoint.
+// and DB credentials.
 func (a *app) registryCommand(ctx context.Context, args []string, input io.Reader, output io.Writer) error {
+	if len(args) == 2 && (args[0] == "grant-admin" || args[0] == "revoke-admin") {
+		return a.registryAdminCommand(ctx, args[0], args[1], output)
+	}
 	if len(args) != 1 {
-		return errors.New("usage: auth oauth-registry export|apply")
+		return errors.New("usage: auth oauth-registry export|apply|grant-admin USER|revoke-admin USER")
 	}
 	switch args[0] {
 	case "export":
@@ -181,6 +194,6 @@ func (a *app) registryCommand(ctx context.Context, args []string, input io.Reade
 		_, err = fmt.Fprintf(output, "OAuth registry revision %d saved\n", revision)
 		return err
 	default:
-		return errors.New("usage: auth oauth-registry export|apply")
+		return errors.New("usage: auth oauth-registry export|apply|grant-admin USER|revoke-admin USER")
 	}
 }
