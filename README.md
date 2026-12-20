@@ -175,7 +175,7 @@ native アプリの実装はこのリポジトリにありません。本番ク�
 | アカウント | [プロフィールの所有権](docs/account-profile-ownership.md)、[ユーザー作成・同期](docs/user-provisioning-sync.md)、[退会・消去](docs/account-lifecycle-sync.md)、[ブロック同期](docs/block-sync.md) |
 | ログイン | [画面遷移と認証方式](docs/login-flow.md) |
 | 認証設定 | [追加確認](docs/security-step-up.md)、[パスワード](docs/password-management.md)、[メールコード](docs/email-code-settings.md)、[パスキー](docs/passkey-management.md)、[TOTP](docs/totp-management.md)、[復旧コード](docs/recovery-code-management.md) |
-| 外部連携 | [汎用 OAuth リソース登録](docs/oauth-resource-registry.md)、[Taskly・企業ガイダンスの登録と token exchange](docs/guidance-mcp-oauth.md) |
+| 外部連携 | [汎用 OAuth リソース登録](docs/oauth-resource-registry.md)、[OAuth スコープ一覧](docs/oauth-scopes.md)、[Taskly・企業ガイダンスの登録と token exchange](docs/guidance-mcp-oauth.md) |
 | メール・履歴・監視 | [認証メール](docs/email-compose.md)、[ログイン履歴・CSV・IP と位置の信頼境界](docs/login-history.md)、[認証 UI のエラー監視](docs/auth-ui-error-monitoring.md) |
 
 ## QA 環境

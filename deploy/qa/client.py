@@ -40,6 +40,7 @@ class Client(BaseHTTPRequestHandler):
             self.page("Taskly Auth QA",
                       '<p>テスト用 OAuth クライアントから認証を開始します。</p>'
                       '<p>テストアカウント <code><!--email_off-->qa-login@nagaoka-ct.ac.jp<!--/email_off--></code></p>'
+                      '<p>OAuth 管理用アカウント <code><!--email_off-->qa-oauth-admin@nagaoka-ct.ac.jp<!--/email_off--></code></p>'
                       '<p><a class="primary" href="/qa/start">ログインを開始</a></p>'
                       '<p><a href="/qa/sentry">Sentry の送信をテスト</a></p>'
                       f'<p><a href="{escape(MAIL_ORIGIN)}" target="_blank" rel="noopener">メールキャッチャーを開く</a></p>')
@@ -118,6 +119,7 @@ class Client(BaseHTTPRequestHandler):
   body {{ margin: 0; }}
   main {{ box-sizing: border-box; max-width: 40rem; margin: 12vh auto 0; padding: 2rem; }}
   h1 {{ font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.25; }}
+  code {{ overflow-wrap: anywhere; }}
   a {{ color: light-dark(#5b21b6, #c4b5fd); text-underline-offset: .2em; }}
   a.primary {{ display: inline-block; padding: .65rem 1.25rem; border-radius: .5rem;
     color: white; background: #6d28d9; font-weight: 650; text-decoration: none; }}

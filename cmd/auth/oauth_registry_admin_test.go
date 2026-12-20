@@ -59,9 +59,22 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 			t.Fatalf("status %d, wanted %d (%s): %s", w.Code, status, code, w.Body.String())
 		}
 	}
+	expectProfileRole := func(session string, admin bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/auth/profile", nil)
+		r.Header.Set("Origin", a.uiURL)
+		r.Header.Set("X-Auth-UI", "1")
+		r.AddCookie(&http.Cookie{Name: a.sessionCookieName(), Value: session})
+		w := httptest.NewRecorder()
+		a.profile(w, r)
+		expect(w, http.StatusOK, `"oauth_registry_admin":`+strconv.FormatBool(admin))
+	}
 	expect(call("GET", "", a.uiURL, nil), 401, "login_required")
 	expect(call("GET", session, a.uiURL, nil), 403, "admin_required")
+	expectProfileRole(session, false)
 	command("grant-admin")
+	expectProfileRole(session, true)
+	expectProfileRole(otherSession, false)
 	expect(call("GET", session, "https://evil.example.test", nil), 403, "invalid_origin")
 	expect(call("GET", otherSession, a.uiURL, nil), 403, "admin_required")
 	doc := registryDocument{resourceRegistry: registryWithCalendar(a)}
@@ -71,6 +84,8 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 	}
 	view := call("GET", session, a.uiURL, nil)
 	expect(view, 200, "calendar-test-client")
+	expect(view, 200, `"scope_catalog"`)
+	expect(view, 200, tasklyMCPScope)
 	if strings.Contains(view.Body.String(), "secret_sha256") || strings.Contains(view.Body.String(), secretDigest(calendarBackendSecret)) {
 		t.Fatal("secret hash leaked")
 	}
@@ -87,6 +102,9 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 	if _, err := a.db.Exec(`UPDATE auth_sessions SET security_verified_at=UTC_TIMESTAMP() WHERE token_hash=?`, digest(session)); err != nil {
 		t.Fatal(err)
 	}
+	client.Scopes["calendar:typo"] = scopeDescription{"誤入力", "Typo"}
+	expect(call("POST", session, a.uiURL, edit), 400, "select a defined scope")
+	delete(client.Scopes, "calendar:typo")
 	expect(call("POST", session, a.uiURL, edit), 200, "Updated calendar")
 	current, err := a.registryDocument(t.Context(), nil)
 	if err != nil || current.Revision != 2 || current.Backends[calendarBackendID].SecretSHA256 != secretDigest(calendarBackendSecret) {
@@ -112,6 +130,7 @@ func TestOAuthRegistryAdministrationMySQL(t *testing.T) {
 	edit.BackendSecrets = nil
 	expect(call("POST", session, a.uiURL, edit), 200, `"confidential_clients":[]`)
 	command("revoke-admin")
+	expectProfileRole(session, false)
 	expect(call("POST", session, a.uiURL, edit), 403, "admin_required")
 	expect(call("GET", session, a.uiURL, nil), 403, "admin_required")
 }

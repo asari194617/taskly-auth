@@ -83,8 +83,9 @@ func (a *app) registryAdminUser(w http.ResponseWriter, r *http.Request) (uint64,
 // explicitly convert an authorization client to a public client.
 type registryView struct {
 	registryDocument
-	ConfidentialClients         []string `json:"confidential_clients"`
-	LegacyIntrospectionClientID string   `json:"legacy_introspection_client_id"`
+	ScopeCatalog                []scopeDefinition `json:"scope_catalog"`
+	ConfidentialClients         []string          `json:"confidential_clients"`
+	LegacyIntrospectionClientID string            `json:"legacy_introspection_client_id"`
 }
 
 type registryEdit struct {
@@ -94,7 +95,7 @@ type registryEdit struct {
 }
 
 func (a *app) registryView(doc registryDocument) registryView {
-	view := registryView{registryDocument: doc, ConfidentialClients: []string{}, LegacyIntrospectionClientID: a.clientID}
+	view := registryView{registryDocument: doc, ScopeCatalog: scopeCatalog, ConfidentialClients: []string{}, LegacyIntrospectionClientID: a.clientID}
 	view.Clients = maps.Clone(doc.Clients)
 	view.Backends = maps.Clone(doc.Backends)
 	for id, client := range doc.Clients {
@@ -226,6 +227,10 @@ func (a *app) oauthRegistrySave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := edit.resourceRegistry.validate(a.clientID, a.publicClients, a.production); err != nil {
+		jsonResponse(w, 400, map[string]string{"error": "invalid_registry", "detail": err.Error()})
+		return
+	}
+	if err := edit.resourceRegistry.validateScopeSelection(current.resourceRegistry); err != nil {
 		jsonResponse(w, 400, map[string]string{"error": "invalid_registry", "detail": err.Error()})
 		return
 	}

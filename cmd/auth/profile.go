@@ -42,7 +42,10 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var email, displayName string
-	if err := a.db.QueryRowContext(r.Context(), "SELECT email,COALESCE(display_name,'') FROM users WHERE id=? AND is_deleted=0", id).Scan(&email, &displayName); err != nil {
+	var oauthRegistryAdmin bool
+	if err := a.db.QueryRowContext(r.Context(), `SELECT email,COALESCE(display_name,''),
+		EXISTS (SELECT 1 FROM oauth_registry_admins WHERE user_id=users.id)
+		FROM users WHERE id=? AND is_deleted=0`, id).Scan(&email, &displayName, &oauthRegistryAdmin); err != nil {
 		oauthError(w, http.StatusServiceUnavailable, "profile_unavailable")
 		return
 	}
@@ -52,7 +55,7 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusServiceUnavailable, "profile_unavailable")
 		return
 	}
-	jsonResponse(w, http.StatusOK, map[string]any{"email": email, "display_name": displayName, "email_verified": verified})
+	jsonResponse(w, http.StatusOK, map[string]any{"email": email, "display_name": displayName, "email_verified": verified, "oauth_registry_admin": oauthRegistryAdmin})
 }
 
 func (a *app) requestEmailVerification(w http.ResponseWriter, r *http.Request) {

@@ -193,13 +193,20 @@ jobs:
             printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> "$QA_ENV_FILE"
           done
           docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml up -d --build --wait --wait-timeout 240
-      - name: Verify the Japanese QA fixture
+      - name: Verify the QA user fixtures
         run: |
           display_name=$(docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml exec -T db sh -c \
             'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u"$MYSQL_USER" "$MYSQL_DATABASE" -N -e "$1"' \
             sh "SELECT display_name FROM users WHERE email = 'qa-login@nagaoka-ct.ac.jp'")
           if [[ "$display_name" != "QA テストユーザー" ]]; then
             echo "The Japanese QA fixture has an unexpected display name: $display_name" >&2
+            exit 1
+          fi
+          oauth_admin=$(docker compose --env-file "$QA_ENV_FILE" -f deploy/qa/compose.yaml exec -T db sh -c \
+            'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u"$MYSQL_USER" "$MYSQL_DATABASE" -N -e "$1"' \
+            sh "SELECT u.email FROM oauth_registry_admins a JOIN users u ON u.id = a.user_id WHERE u.is_registered = TRUE AND u.is_deleted = FALSE AND u.email_code_allowed = TRUE")
+          if [[ "$oauth_admin" != "qa-oauth-admin@nagaoka-ct.ac.jp" ]]; then
+            echo "Unexpected OAuth registry administrator fixture: $oauth_admin" >&2
             exit 1
           fi
       - run: python3 deploy/qa/smoke.py
