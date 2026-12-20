@@ -32,14 +32,24 @@ func (a *app) loadMCPAuthorization(ctx context.Context, id string, tx *sql.Tx) (
 }
 
 func (a *app) validMCPAuthorization(req mcpAuthorization) bool {
-	scopes, ok := mcpScopes(req.scope)
-	return a.mcp != nil && req.clientID == mcpPublicClientID && req.redirectURI == a.mcp.redirectURI && req.resource == a.mcp.resource && ok && scopes == req.scope && req.expires.After(time.Now().UTC())
+	policy := a.mcpPolicy(req.clientID)
+	if policy == nil {
+		return false
+	}
+	scopes, ok := policy.scopes(req.scope)
+	return req.redirectURI == policy.redirectURI && req.resource == policy.resource && ok && scopes == req.scope && req.expires.After(time.Now().UTC())
 }
 
 func (a *app) authorizeMCP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	scope, ok := mcpScopes(q.Get("scope"))
-	if a.mcp == nil || !ok || !singleResource(q, a.mcp.resource) || q.Get("redirect_uri") != a.mcp.redirectURI || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengePattern.MatchString(q.Get("code_challenge")) || len(q.Get("state")) < 16 || len(q.Get("state")) > 1024 {
+	client := q.Get("client_id")
+	policy := a.mcpPolicy(client)
+	if policy == nil {
+		oauthError(w, 400, "invalid_request")
+		return
+	}
+	scope, ok := policy.scopes(q.Get("scope"))
+	if !ok || !singleResource(q, policy.resource) || q.Get("redirect_uri") != policy.redirectURI || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengePattern.MatchString(q.Get("code_challenge")) || len(q.Get("state")) < 16 || len(q.Get("state")) > 1024 {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -51,7 +61,7 @@ func (a *app) authorizeMCP(w http.ResponseWriter, r *http.Request) {
 	if !a.allowAuthorizationRequest(w, r) {
 		return
 	}
-	_, err = a.db.ExecContext(r.Context(), `INSERT INTO oauth_authorization_requests (id_hash,client_id,redirect_uri,state_value,code_challenge,scope_value,resource_uri,expires_at) VALUES (?,?,?,?,?,?,?,?)`, digest(id), mcpPublicClientID, a.mcp.redirectURI, q.Get("state"), q.Get("code_challenge"), scope, a.mcp.resource, time.Now().UTC().Add(10*time.Minute))
+	_, err = a.db.ExecContext(r.Context(), `INSERT INTO oauth_authorization_requests (id_hash,client_id,redirect_uri,state_value,code_challenge,scope_value,resource_uri,expires_at) VALUES (?,?,?,?,?,?,?,?)`, digest(id), client, policy.redirectURI, q.Get("state"), q.Get("code_challenge"), scope, policy.resource, time.Now().UTC().Add(10*time.Minute))
 	if err != nil {
 		oauthError(w, 500, "server_error")
 		return
@@ -60,7 +70,7 @@ func (a *app) authorizeMCP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) resumeMCPAuthorization(w http.ResponseWriter, r *http.Request, id string) {
-	if a.mcp == nil || !verifierPattern.MatchString(id) {
+	if (a.mcp == nil && a.tasklyMCP == nil) || !verifierPattern.MatchString(id) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -89,7 +99,7 @@ func (a *app) resumeMCPAuthorization(w http.ResponseWriter, r *http.Request, id 
 }
 
 func (a *app) consent(w http.ResponseWriter, r *http.Request) {
-	if a.mcp == nil {
+	if a.mcp == nil && a.tasklyMCP == nil {
 		oauthError(w, 404, "not_found")
 		return
 	}
@@ -127,11 +137,11 @@ func (a *app) consent(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	jsonResponse(w, 200, map[string]any{"client_name": "ChatGPT · Taskly企業ガイダンス", "redirect_uri": req.redirectURI, "resource": req.resource, "scopes": strings.Fields(req.scope), "csrf_token": csrf})
+	jsonResponse(w, 200, map[string]any{"client_name": a.mcpPolicy(req.clientID).name, "redirect_uri": req.redirectURI, "resource": req.resource, "scopes": strings.Fields(req.scope), "csrf_token": csrf})
 }
 
 func (a *app) approveConsent(w http.ResponseWriter, r *http.Request) {
-	if a.mcp == nil {
+	if a.mcp == nil && a.tasklyMCP == nil {
 		oauthError(w, 404, "not_found")
 		return
 	}
@@ -187,7 +197,7 @@ func (a *app) approveConsent(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, 500, "server_error")
 			return
 		}
-		_, err = tx.ExecContext(r.Context(), `INSERT INTO oauth_codes (code_hash,user_id,client_id,redirect_uri,code_challenge,scope_value,resource_uri,expires_at) VALUES (?,?,?,?,?,?,?,?)`, digest(code), uid, mcpPublicClientID, req.redirectURI, req.challenge, req.scope, req.resource, time.Now().UTC().Add(2*time.Minute))
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO oauth_codes (code_hash,user_id,client_id,redirect_uri,code_challenge,scope_value,resource_uri,expires_at) VALUES (?,?,?,?,?,?,?,?)`, digest(code), uid, req.clientID, req.redirectURI, req.challenge, req.scope, req.resource, time.Now().UTC().Add(2*time.Minute))
 		if err != nil {
 			oauthError(w, 500, "server_error")
 			return

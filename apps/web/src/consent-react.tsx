@@ -14,6 +14,7 @@ const requestID = consentRequestID(location.search);
 
 function permissionLabel(scope: ConsentScope): string {
   switch (scope) {
+    case "taskly:mcp": return tr("自分の課題の参照・作成・更新・削除と、自分のプロフィールの参照・表示名・通知言語の変更", "View, create, update and delete your tasks, view your profile, and change your display name and notification language");
     case "guidance:read": return tr("企業情報・配布資料・会場マップ・自分のガイダンスタスクを確認する", "View company information, handouts, venue maps, and your guidance tasks");
     case "guidance:bookmarks:write": return tr("「気になる」企業を追加・削除する", "Add or remove companies from your favorites");
     case "guidance:tasks:write": return tr("自分のガイダンスタスクの完了状態を変更する", "Change completion of your guidance tasks");

@@ -30,7 +30,10 @@ func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 		grants = append(grants, mcpExchangeGrant)
 		scopes = append(scopes, "guidance:read", "guidance:bookmarks:write", "guidance:tasks:write")
 	}
-	if len(a.publicClients) != 0 || a.mcp != nil {
+	if a.tasklyMCP != nil {
+		scopes = append(scopes, tasklyMCPScope)
+	}
+	if len(a.publicClients) != 0 || a.mcp != nil || a.tasklyMCP != nil {
 		authMethods = append(authMethods, "none")
 	}
 	jsonResponse(w, 200, map[string]any{
@@ -51,7 +54,7 @@ func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	requestID := r.URL.Query().Get("request_id")
-	if requestID == "" && r.URL.Query().Get("client_id") == mcpPublicClientID {
+	if requestID == "" && isMCPPublicClient(r.URL.Query().Get("client_id")) {
 		a.authorizeMCP(w, r)
 		return
 	}
@@ -100,7 +103,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	if req.clientID == mcpPublicClientID {
+	if isMCPPublicClient(req.clientID) {
 		a.resumeMCPAuthorization(w, r, requestID)
 		return
 	}
@@ -180,12 +183,12 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if clientID == mcpPublicClientID {
+	if isMCPPublicClient(clientID) {
 		switch r.Form.Get("grant_type") {
 		case "authorization_code":
-			a.exchangeMCPCode(w, r)
+			a.exchangeMCPCode(w, r, clientID)
 		case "refresh_token":
-			a.refreshMCP(w, r)
+			a.refreshMCP(w, r, clientID)
 		default:
 			oauthError(w, 400, "unsupported_grant_type")
 		}
@@ -212,7 +215,7 @@ func (a *app) authenticateTokenClient(w http.ResponseWriter, r *http.Request) (s
 		}
 	} else if r.Header.Get("Authorization") == "" && r.Form.Get("client_secret") == "" {
 		id := r.Form.Get("client_id")
-		if a.mcp != nil && id == mcpPublicClientID {
+		if a.mcpPolicy(id) != nil {
 			return id, true
 		}
 		if _, registered := a.publicClients[id]; registered {
@@ -357,7 +360,7 @@ func (a *app) refresh(w http.ResponseWriter, r *http.Request, authenticatedClien
 }
 
 func (a *app) introspect(w http.ResponseWriter, r *http.Request) {
-	if a.mcp != nil {
+	if a.mcp != nil || a.tasklyMCP != nil {
 		a.introspectWithMCP(w, r)
 		return
 	}
@@ -369,7 +372,7 @@ func (a *app) introspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, clientID, scope, expires, ok := a.accessToken(r.Context(), r.Form.Get("token"))
-	if !ok || clientID == mcpPublicClientID || clientID == mcpBackendClientID {
+	if !ok || isMCPPublicClient(clientID) || clientID == mcpBackendClientID {
 		jsonResponse(w, 200, map[string]bool{"active": false})
 		return
 	}
@@ -424,7 +427,7 @@ func (a *app) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, clientID, _, _, ok := a.accessToken(r.Context(), parts[1])
-	if !ok || clientID == mcpPublicClientID || clientID == mcpBackendClientID {
+	if !ok || isMCPPublicClient(clientID) || clientID == mcpBackendClientID {
 		oauthError(w, 401, "invalid_token")
 		return
 	}

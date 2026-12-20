@@ -24,6 +24,7 @@ type app struct {
 	loginStartURI           string
 	publicClients           map[string]publicClientRegistration
 	mcp                     *mcpOAuthConfig
+	tasklyMCP               *mcpClientPolicy
 	secure                  bool
 	ready                   bool
 	alerts                  *alerter
@@ -119,6 +120,10 @@ func main() {
 	}
 	if a.mcp != nil && (a.clientID == mcpPublicClientID || a.clientID == mcpBackendClientID || a.publicClients[mcpPublicClientID].ClientID != "" || a.publicClients[mcpBackendClientID].ClientID != "") {
 		log.Fatal("MCP OAuth client IDs must have dedicated policies")
+	}
+	a.tasklyMCP, err = parseTasklyMCPPolicy(os.Getenv("OAUTH_TASKLY_MCP_REDIRECT_URI"), os.Getenv("OAUTH_TASKLY_MCP_RESOURCE"), env("NODE_ENV", "development") == "production")
+	if err != nil || a.clientID == tasklyMCPClientID || a.publicClients[tasklyMCPClientID].ClientID != "" || (a.tasklyMCP != nil && a.mcp != nil && (a.tasklyMCP.resource == a.mcp.resource || a.tasklyMCP.resource == a.mcp.tasklyResource)) {
+		log.Fatal("Taskly MCP OAuth configuration invalid")
 	}
 	a.secure = strings.HasPrefix(a.issuer, "https://")
 	a.ready = env("NODE_ENV", "development") != "production" || os.Getenv("AUTH_MIGRATION_READY") == "1"

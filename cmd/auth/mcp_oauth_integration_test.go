@@ -117,13 +117,18 @@ func (f *mcpMySQLFixture) user() (uint64, string) {
 
 func (f *mcpMySQLFixture) authorize(session, scope string) (requestID, verifier, state string) {
 	f.t.Helper()
+	return f.authorizeClient(session, scope, mcpTestPublicClient, mcpTestRedirect, mcpTestResource)
+}
+
+func (f *mcpMySQLFixture) authorizeClient(session, scope, client, redirect, resource string) (requestID, verifier, state string) {
+	f.t.Helper()
 	verifier, err := randomToken()
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	hash := sha256.Sum256([]byte(verifier))
 	state = "mcp-test-state-" + verifier
-	q := url.Values{"client_id": {mcpTestPublicClient}, "redirect_uri": {mcpTestRedirect}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}, "state": {state}, "scope": {scope}, "resource": {mcpTestResource}}
+	q := url.Values{"client_id": {client}, "redirect_uri": {redirect}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}, "state": {state}, "scope": {scope}, "resource": {resource}}
 	r := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
 	r.AddCookie(&http.Cookie{Name: "taskly_auth_session", Value: session})
 	w := httptest.NewRecorder()
