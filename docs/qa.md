@@ -8,6 +8,12 @@
 
 両方のサイトに Cloudflare Access がかかる。QA の MySQL と Mailpit は専用ボリュームを使用し、Auth が送信するメールは Mailpit 内に留まる。メールの保存上限は 24 時間、100 件。Taskly や企業ガイダンスへの連携は使わない。`qa-smoke@nagaoka-ct.ac.jp` は自動検証専用。
 
+## OAuth 管理画面の検証
+
+QA テストクライアントで `qa-oauth-admin@nagaoka-ct.ac.jp` を入力し、メールキャッチャーで受信したコードでログインする。ログイン完了後にアカウント情報（`/profile`）を開き、「OAuth 管理画面」から `/oauth-registry` に移動する。登録の保存時には追加認証が必要なため、メールキャッチャーで追加認証のコードを確認する。
+
+このアカウントは OAuth 管理の検証専用で、`qa-login` と `qa-smoke` には OAuth 管理権限を付与しない。
+
 ## Sentry の送信テスト
 
 [QA の Sentry テスト画面](https://taskly-auth-qa.iy0306.com/qa/sentry) で「テストイベントを送信」を選ぶ。画面のイベント ID を Sentry で検索し、`environment:qa`、`component:auth-ui`、`auth.operation:qa.test`、`release:taskly-auth-ui@<commit SHA>` を確認する。失敗が表示された場合は、ブラウザーの開発者ツールで Sentry の ingest リクエストと CSP の `connect-src` を確認する。
