@@ -39,7 +39,17 @@ jobs:
       - name: Verify the public auth UI
         run: |
           for page in login security passkeys logout; do
-            curl --fail --silent --show-error --retry 5 --retry-delay 5 \
-              "https://auth.taskly.iy0306.com/$page" --output "$RUNNER_TEMP/auth-$page.html"
-            cmp "dist/$page.html" "$RUNNER_TEMP/auth-$page.html"
+            # A just-deployed route may briefly return the previous version.
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --max-time 15 \
+                "https://auth.taskly.iy0306.com/$page" --output "$RUNNER_TEMP/auth-$page.html" &&
+                cmp -s "dist/$page.html" "$RUNNER_TEMP/auth-$page.html"; then
+                break
+              fi
+              if [ "$attempt" = 12 ]; then
+                echo "Public auth page did not converge to the release: $page" >&2
+                exit 1
+              fi
+              sleep 5
+            done
           done
