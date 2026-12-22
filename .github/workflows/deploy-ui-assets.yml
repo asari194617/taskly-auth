@@ -15,10 +15,8 @@ jobs:
       run:
         working-directory: apps/web
     env:
-      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      R2_BUCKET: ${{ vars.R2_BUCKET }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       VITE_AUTH_API_URL: https://taskly-auth-api.iy0306.com
       VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
       VITE_SENTRY_ENVIRONMENT: production
@@ -36,5 +34,12 @@ jobs:
       - name: Require browser Sentry destination
         run: test -n "$VITE_SENTRY_DSN"
       - run: npm run build
-      - name: Upload release to R2
-        run: npm run deploy:r2
+      - name: Deploy release to Workers Static Assets
+        run: npm run deploy:assets
+      - name: Verify the public auth UI
+        run: |
+          for page in login security passkeys logout; do
+            curl --fail --silent --show-error --retry 5 --retry-delay 5 \
+              "https://auth.taskly.iy0306.com/$page" --output "$RUNNER_TEMP/auth-$page.html"
+            cmp "dist/$page.html" "$RUNNER_TEMP/auth-$page.html"
+          done

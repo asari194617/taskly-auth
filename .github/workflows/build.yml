@@ -43,6 +43,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run deploy:assets -- --dry-run
         env:
           VITE_AUTH_API_URL: https://taskly-auth-api.iy0306.com
   mcp-oauth-integration:
@@ -324,5 +325,5 @@ jobs:
   deploy-ui:
     needs: deploy-api
     if: needs.deploy-api.outputs.deployed == 'true'
-    uses: ./.github/workflows/deploy-ui-r2.yml
+    uses: ./.github/workflows/deploy-ui-assets.yml
     secrets: inherit
