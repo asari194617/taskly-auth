@@ -43,9 +43,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm run deploy:assets -- --dry-run
         env:
           VITE_AUTH_API_URL: https://taskly-auth-api.iy0306.com
+      - run: npm run deploy:assets -- --dry-run
   mcp-oauth-integration:
     runs-on: ubuntu-latest
     services:
