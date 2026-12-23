@@ -2,7 +2,7 @@
 
 ## 目的
 
-`auth.taskly.iy0306.com` の認証 UI を Vite で構築し、Cloudflare R2 のカスタムドメインから配信する。認証 API は既存の `https://taskly-auth-api.iy0306.com` と Go サービスを維持する。UI のビルドと R2 への反映は GitHub Actions が行う。
+`auth.taskly.iy0306.com` の認証 UI を Vite で構築し、Cloudflare Workers Static Assets から配信する。認証 API は既存の `https://taskly-auth-api.iy0306.com` と Go サービスを維持する。UI のビルドと Worker への反映は GitHub Actions が行う。
 
 UI と API を別ホストにしても、次の値は変更しない。
 
@@ -18,7 +18,7 @@ UI origin と WebAuthn RP ID を維持するため、既存パスキーの登録
 ```text
 browser
   |-- https://auth.taskly.iy0306.com/*
-  |      Cloudflare -> private R2 bucket (static Vite build)
+  |      Cloudflare -> Workers Static Assets (static Vite build)
   |
   `-- https://taskly-auth-api.iy0306.com/*
          Cloudflare/Nginx -> Go auth API :3070
@@ -35,21 +35,21 @@ Go サービスは API のみを提供する。UI のソースは `apps/web` を
 
 ## ページとオブジェクトキー
 
-R2 では要求パスと同じオブジェクトキーを返せるよう、ビルド後に HTML の拡張子なしコピーを生成する。
+Workers Static Assets の自動 HTML ルーティングで拡張子なしの URL を対応する HTML に解決する。QA では既存の Nginx 用コピーを生成する。
 
-| URL | R2 object key | 用途 |
+| URL | Static asset | 用途 |
 | --- | --- | --- |
-| `/login` | `login` | メールアドレス入力 |
-| `/password` | `password` | パスワード入力・別の認証方法の選択 |
-| `/mail-code` | `mail-code` | パスワードなしのログイン方法選択とコード入力 |
-| `/mfa` | `mfa` | パスワード後の2段階認証・認証設定の追加確認 |
-| `/profile` | `profile` | 表示名とメールアドレス |
-| `/security` | `security` | パスワード、メールコード、復旧コード、TOTP、パスキー管理（`?section=passkeys` を含む） |
-| `/login-history` | `login-history` | ログイン履歴 |
-| `/consent` | `consent` | ChatGPT 連携の権限確認と許可・拒否 |
-| `/oauth-registry` | `oauth-registry` | OAuth registry administration |
-| `/passkeys` | `passkeys` | 旧リンクから `/security?section=passkeys` への互換転送 |
-| `/logout` | `logout` | 認証サービスのセッション失効 |
+| `/login` | `login.html` | メールアドレス入力 |
+| `/password` | `password.html` | パスワード入力・別の認証方法の選択 |
+| `/mail-code` | `mail-code.html` | パスワードなしのログイン方法選択とコード入力 |
+| `/mfa` | `mfa.html` | パスワード後の2段階認証・認証設定の追加確認 |
+| `/profile` | `profile.html` | 表示名とメールアドレス |
+| `/security` | `security.html` | パスワード、メールコード、復旧コード、TOTP、パスキー管理（`?section=passkeys` を含む） |
+| `/login-history` | `login-history.html` | ログイン履歴 |
+| `/consent` | `consent.html` | ChatGPT 連携の権限確認と許可・拒否 |
+| `/oauth-registry` | `oauth-registry.html` | OAuth registry administration |
+| `/passkeys` | `passkeys.html` | 旧リンクから `/security?section=passkeys` への互換転送 |
+| `/logout` | `logout.html` | 認証サービスのセッション失効 |
 | `/assets/*` | `assets/*` | ハッシュ付き JavaScript と CSS |
 
 `/` は Cloudflare の Single Redirect で `https://auth.taskly.iy0306.com/login` へ 302 リダイレクトする。R2 固有の index document や rewrite 動作には依存しない。アプリと OAuth API が生成する URL も `/login` などの明示的なパスを使う。
@@ -84,41 +84,15 @@ VITE_AUTH_API_URL=https://taskly-auth-api.iy0306.com npm --prefix apps/web run b
 
 ビルド検査では、表にある10ページの拡張子なしオブジェクト、ハッシュ付きアセット、API URL が揃い、secret に見える環境変数が参照されていないことを確認する。
 
-## R2 と Cloudflare の初回設定
+## Workers Static Assets の設定とデプロイ
 
-1. `auth.taskly.iy0306.com` を管理している Cloudflare account に非公開 bucket `taskly-auth-ui` を作成する。
-2. bucket の公開開発用 `r2.dev` URL は無効のままにする。
-3. bucket の Settings > Custom Domains で `auth.taskly.iy0306.com` を接続する。既存の同名 DNS レコードがある場合は、初回接続時に Cloudflare が管理する R2 向けレコードへ切り替える。
-4. `/` から `/login` への 302 Single Redirect を作る。式は host が `auth.taskly.iy0306.com` かつ path が `/` の場合だけに限定する。
-5. `taskly-auth-api.iy0306.com` の DNS、Nginx、証明書は変更しない。
+既存 R2 custom domain の HTTPS と DNS を維持した状態で `auth.taskly.iy0306.com/*` の Worker route を有効化する。配信に問題があれば route を解除して既存 R2 へ切り戻せる。`/` から `/login` への既存リダイレクトを維持する。
 
-カスタムドメイン接続は account と DNS への広い権限を必要とする一度限りの設定である。日常の Actions は対象 bucket の Object Read & Write だけを持つ R2 API token を使い、DNS を変更しない。
+`production-ui` environment に `CLOUDFLARE_API_TOKEN`（対象 account の Workers Scripts Edit、対象 zone の Workers Routes Edit と Zone Read）を登録する。既存 `R2_ACCOUNT_ID` は Cloudflare account ID として使用する。`VITE_SENTRY_DSN` は従来の公開 DSN を使う。
 
-## GitHub Actions デプロイ
+`deploy-ui-assets.yml` は `build.yml` から呼び出し、同じリビジョンの本番 API を検証した後に `npm run deploy:assets` を実行する。PR は `npm run deploy:assets -- --dry-run` で成果物と設定を検証する。本番への配信は保護された `main` のみ。QA の Nginx は既存の隔離 S3 互換ストレージを使う。
 
-Repository environment `production-ui` に次を登録する。
-
-| 種別 | 名前 | 内容 |
-| --- | --- | --- |
-| secret | `R2_ACCOUNT_ID` | Cloudflare account ID |
-| secret | `R2_ACCESS_KEY_ID` | 対象 bucket 限定 R2 access key ID |
-| secret | `R2_SECRET_ACCESS_KEY` | 対応する secret access key |
-| variable | `R2_BUCKET` | `taskly-auth-ui` |
-| variable | `VITE_SENTRY_DSN` | 認証 UI 向けの公開 DSN |
-
-`deploy-ui-r2.yml` は `build.yml` から呼び出し、同じリビジョンの本番 API を検証した後に UI を配信する。
-
-`production-ui` environment のデプロイブランチは `main` のみ許可する。ワークフローの deploy job も `refs/heads/main` 以外では実行しない。`main` の必須チェックは `auth-branch-source`、`auth-branch-flow/main`、`qa-smoke`。本番イメージの作成は `test`、`ui`、`oauth-smoke`、`mcp-oauth-integration`、`qa-smoke` がすべて成功した後に実行する。通常の更新は PR のマージ後に自動デプロイされる。手動で再実行するときも、保護された `main` で `build` の `deploy_production` を有効にする。ロールバックは直前の安定版を `main` に戻す PR を同じチェックで通してマージする。[本番配備の詳細](production-deploy.md)を参照。
-
-1. lockfile を使って依存を再現する。
-2. UI の型検査とテストを実行する。公開 Sentry DSN が設定されていることを確認してビルドする。
-3. S3 互換 endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` に成果物を upload する。
-4. `assets/` を先に upload し、その後 HTML と拡張子なしページを upload する。
-5. upload がすべて成功した後、成果物にない古い object を削除する。
-
-同じ environment へのデプロイは concurrency group で直列化する。ページは `Cache-Control: no-cache` と `Content-Type: text/html; charset=utf-8`、ハッシュ付きアセットは `Cache-Control: public, max-age=31536000, immutable` と適切な MIME type を設定する。
-
-PR の `ui` ジョブでは型検査・テスト・ビルドを実行する。本番 R2 への書き込みは本番配備ジョブに限る。PR の `qa-smoke` は隔離した S3 互換ストレージで配備手順を検証する。[認証 QA](qa.md)を参照。
+`_headers` で HTML およびアセットのセキュリティヘッダー、キャッシュ方針を設定する。
 
 ### 初回デプロイ実績 (2026-09-25)
 
@@ -135,7 +109,7 @@ PR の `ui` ジョブでは型検査・テスト・ビルドを実行する。�
 
 ## セキュリティヘッダー
 
-R2 の custom domain に Cloudflare Response Header Transform Rules を設定する。
+既存の Cloudflare Response Header Transform Rules と生成した `_headers` で設定する。
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://taskly-auth-api.iy0306.com https://o4510197265989632.ingest.us.sentry.io; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
@@ -147,9 +121,9 @@ Permissions-Policy: camera=(), geolocation=(), microphone=()
 
 HTML 内に inline script と inline style を置かず、この CSP で動作させる。開発サーバーでは Vite の実行に必要な設定を使い、本番ヘッダーの確認は custom domain で行う。
 
-## 切り替えと確認
+## 初回 R2 配信時の移行検証（履歴）
 
-R2 への初回デプロイだけでは利用者を切り替えない。次を順に確認する。
+R2 への初回デプロイだけでは利用者を切り替えなかった。次を順に確認する。
 
 1. Actions の build と upload が成功する。
 2. R2 custom domain を接続し、`/login`、`/security`、`/passkeys`、`/logout` が HTTPS 200 になる。
@@ -162,4 +136,4 @@ UI の配信先変更は認証 DB のコピーや切り替えを実行しない�
 
 ## ロールバック
 
-UI だけに問題がある場合は、正常だった版への revert PR を `main` にマージして同じ bucket へ再デプロイする。API または認証データに問題がある場合は API の 503 ゲートを戻し、Taskly の OAuth リンクを無効にして旧ログインを維持する。R2 bucket や旧 DB のデータを削除しない。
+UI だけに問題がある場合は、Worker の直前の正常なバージョンへ切り戻すか、正常だった版への revert PR を `main` へマージして再デプロイする。初回移行の切り戻しでは Worker route を解除する。API または認証データに問題がある場合は API の 503 ゲートを戻し、Taskly の OAuth リンクを無効にして旧ログインを維持する。R2 bucket や旧 DB のデータを削除しない。

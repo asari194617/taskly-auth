@@ -1,0 +1,55 @@
+name: deploy-auth-ui
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    environment: production-ui
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      VITE_AUTH_API_URL: https://taskly-auth-api.iy0306.com
+      VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
+      VITE_SENTRY_ENVIRONMENT: production
+      VITE_SENTRY_RELEASE: taskly-auth-ui@${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Require browser Sentry destination
+        run: test -n "$VITE_SENTRY_DSN"
+      - run: npm run build
+      - name: Deploy release to Workers Static Assets
+        run: npm run deploy:assets
+      - name: Verify the public auth UI
+        run: |
+          for page in login security passkeys logout; do
+            # A just-deployed route may briefly return the previous version.
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --max-time 15 \
+                "https://auth.taskly.iy0306.com/$page" --output "$RUNNER_TEMP/auth-$page.html" &&
+                cmp -s "dist/$page.html" "$RUNNER_TEMP/auth-$page.html"; then
+                break
+              fi
+              if [ "$attempt" = 12 ]; then
+                echo "Public auth page did not converge to the release: $page" >&2
+                exit 1
+              fi
+              sleep 5
+            done
+          done

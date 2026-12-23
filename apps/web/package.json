@@ -9,22 +9,23 @@
     "dev": "vite --host 0.0.0.0 --port 3068",
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/*.test.mjs",
-    "build": "vite build && node scripts/prepare-r2.mjs",
+    "build": "vite build && node scripts/prepare-r2.mjs --static-assets",
     "build:qa": "vite build --mode qa && node scripts/prepare-r2.mjs",
-    "deploy:r2": "node scripts/deploy-r2.mjs"
+    "deploy:assets": "cf deploy ./dist --mode production"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1190.0",
+    "@aws-sdk/client-s3": "^3.1194.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.3"
+    "cf": "1.2.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   },
   "dependencies": {
-    "@charcoal-ui/react": "^6.4.1",
-    "@charcoal-ui/theme": "^6.4.1",
-    "@sentry/browser": "^11.27.0",
+    "@charcoal-ui/react": "^6.6.0",
+    "@charcoal-ui/theme": "^6.6.0",
+    "@sentry/browser": "^11.28.0",
     "react": "^19.3.1",
     "react-aria": "^3.54.0",
     "react-dom": "^19.3.1",
