@@ -1,0 +1,19 @@
+description: Encrypt and verify the isolated Taskly Auth MySQL backup over FTPS
+schedule: "30 3 * * *"
+catchup_window: ""
+hist_retention_days: 14
+max_active_runs: 1
+steps:
+  - id: backup_auth_database
+    run: backup-mysql
+    timeout_sec: 2700
+handler_on:
+  failure:
+    run: |
+      webhook=$(printenv DISCORD_WEBHOOK_URL || true)
+      if [ -n "$webhook" ]; then
+        printf 'url = "%s"\n' "$webhook" |
+          curl --config - --proto '=https' --fail --silent --show-error --max-time 5 \
+          -H 'Content-Type: application/json' \
+          --data '{"content":"Taskly auth database backup failed; inspect protected host logs."}' >/dev/null
+      fi
