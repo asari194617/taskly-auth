@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -66,10 +67,13 @@ func TestPublicClientTokenAuthentication(t *testing.T) {
 	}{
 		{"public", "", "client_id=taskly-dev", 200, "taskly-dev"},
 		{"confidential", "Basic dGFza2x5LXdlYjp3ZWItc2VjcmV0", "", 200, "taskly-web"},
+		{"confidential with form credentials", "", "client_id=taskly-web&client_secret=web-secret", 200, "taskly-web"},
+		{"confidential with wrong form secret", "", "client_id=taskly-web&client_secret=wrong", 401, ""},
+		{"form secret without client ID", "", "client_secret=web-secret", 401, ""},
 		{"missing", "", "", 401, ""},
 		{"public with secret", "", "client_id=taskly-dev&client_secret=bad", 401, ""},
 		{"public with bearer", "Bearer bad", "client_id=taskly-dev", 401, ""},
-		{"confidential without basic", "", "client_id=taskly-web", 401, ""},
+		{"confidential without secret", "", "client_id=taskly-web", 401, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(test.form))
@@ -81,12 +85,42 @@ func TestPublicClientTokenAuthentication(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := httptest.NewRecorder()
-			clientID, ok := a.authenticateTokenClient(w, r)
+			clientID, ok := a.authenticateTokenClient(w, r, true)
 			if ok != (test.wantStatus == 200) || clientID != test.wantClient {
 				t.Fatalf("got client=%q ok=%t", clientID, ok)
 			}
 			if !ok && w.Code != test.wantStatus {
 				t.Fatalf("got status=%d, want=%d", w.Code, test.wantStatus)
+			}
+		})
+	}
+}
+
+func TestTokenRejectsAmbiguousClientCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name, query string
+		form        url.Values
+		basic       bool
+	}{
+		{"credentials in query", "?client_id=taskly-web&client_secret=web-secret", nil, false},
+		{"secret in query", "?client_secret=web-secret", url.Values{"client_id": {"taskly-web"}}, false},
+		{"client ID in query", "?client_id=taskly-web", url.Values{"client_secret": {"web-secret"}}, false},
+		{"duplicate client ID", "", url.Values{"client_id": {"taskly-web", "other"}, "client_secret": {"web-secret"}}, false},
+		{"duplicate secret", "", url.Values{"client_id": {"taskly-web"}, "client_secret": {"web-secret", ""}}, false},
+		{"basic and post", "", url.Values{"client_id": {"taskly-web"}, "client_secret": {"web-secret"}}, true},
+		{"duplicate redirect URI", "", url.Values{"redirect_uri": {"https://example.test/callback", ""}}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := &app{clientID: "taskly-web", clientSecret: "web-secret"}
+			r := httptest.NewRequest(http.MethodPost, "/oauth/token"+test.query, strings.NewReader(test.form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if test.basic {
+				r.SetBasicAuth(a.clientID, a.clientSecret)
+			}
+			w := httptest.NewRecorder()
+			a.token(w, r)
+			if w.Code != http.StatusBadRequest || mcpDecodeJSON(t, w)["error"] != "invalid_request" {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
 		})
 	}

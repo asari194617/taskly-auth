@@ -193,17 +193,12 @@ func TestMCPMetadataDoesNotAdvertiseUnimplementedRegistration(t *testing.T) {
 		if !reflect.DeepEqual(body["code_challenge_methods_supported"], []any{"S256"}) {
 			t.Error("metadata lost S256 PKCE")
 		}
+		methods := []any{"client_secret_basic", "client_secret_post"}
 		if enabled {
-			methods, _ := body["token_endpoint_auth_methods_supported"].([]any)
-			found := false
-			for _, method := range methods {
-				if method == "none" {
-					found = true
-				}
-			}
-			if !found {
-				t.Error("metadata did not advertise public-client token authentication")
-			}
+			methods = append(methods, "none")
+		}
+		if !reflect.DeepEqual(body["token_endpoint_auth_methods_supported"], methods) {
+			t.Errorf("token endpoint authentication methods = %v, want %v", body["token_endpoint_auth_methods_supported"], methods)
 		}
 	}
 }
@@ -232,11 +227,37 @@ func TestMCPPublicClientTokenAuthentication(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := httptest.NewRecorder()
-			id, ok := a.authenticateTokenClient(w, r)
+			id, ok := a.authenticateTokenClient(w, r, true)
 			if ok != test.want || (ok && id != mcpTestPublicClient) {
 				t.Fatalf("authenticated=%v id=%q want=%v", ok, id, test.want)
 			}
 		})
+	}
+}
+
+func TestMCPConfidentialClientSecretPost(t *testing.T) {
+	a := mcpTestApp()
+	registry := a.legacyRegistry()
+	policy := registry.Clients[mcpTestPublicClient]
+	policy.SecretSHA256 = secretDigest("synthetic secret + %")
+	registry.Clients[mcpTestPublicClient] = policy
+	a.registry = &registry
+	for _, test := range []struct {
+		secret string
+		want   bool
+	}{
+		{"synthetic secret + %", true},
+		{"wrong", false},
+		{"", false},
+	} {
+		r := mcpFormRequest(url.Values{"client_id": {mcpTestPublicClient}, "client_secret": {test.secret}}, false)
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		id, ok := a.authenticateTokenClient(httptest.NewRecorder(), r, true)
+		if ok != test.want || (ok && id != mcpTestPublicClient) {
+			t.Fatalf("authenticated=%v id=%q want=%v", ok, id, test.want)
+		}
 	}
 }
 
@@ -617,7 +638,12 @@ func TestMCPExchangeValidatesParentAndRestrictsChild(t *testing.T) {
 			a := mcpTestApp()
 			a.db = mcpScriptDB(t, steps...)
 			w := httptest.NewRecorder()
-			a.token(w, mcpFormRequest(mcpExchangeForm(), true))
+			form := mcpExchangeForm()
+			if test.want == http.StatusOK {
+				form.Set("client_id", mcpTestBackendClient)
+				form.Set("client_secret", mcpTestBackendSecret)
+			}
+			a.token(w, mcpFormRequest(form, test.want != http.StatusOK))
 			if w.Code != test.want {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
@@ -646,6 +672,7 @@ func TestMCPCodeExchangeRequiresBoundUnusedGrantAndSuccessfulCommit(t *testing.T
 	}{
 		{"valid", "", nil, 200}, {"used code", "", func(s *mcpSQLStep) { s.values[0][7] = time.Now() }, 400},
 		{"wrong client", "", func(s *mcpSQLStep) { s.values[0][1] = "taskly-web" }, 400},
+		{"no longer registered redirect", "", func(s *mcpSQLStep) { s.values[0][2] = mcpTestRedirect + "/old" }, 400},
 		{"wrong resource", "", func(s *mcpSQLStep) { s.values[0][5] = mcpTestTasklyResource }, 400},
 		{"wrong PKCE", "", func(s *mcpSQLStep) { s.values[0][3] = strings.Repeat("q", 43) }, 400},
 		{"expired", "", func(s *mcpSQLStep) { s.values[0][6] = time.Now().Add(-time.Minute) }, 400},
@@ -698,7 +725,9 @@ func TestMCPCodeExchangeRequiresBoundUnusedGrantAndSuccessfulCommit(t *testing.T
 			a := mcpTestApp()
 			a.db = mcpScriptConnectorDB(t, connector)
 			w := httptest.NewRecorder()
-			a.token(w, mcpFormRequest(mcpCodeForm(), false))
+			form := mcpCodeForm()
+			form.Del("redirect_uri")
+			a.token(w, mcpFormRequest(form, false))
 			if w.Code != test.want {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}

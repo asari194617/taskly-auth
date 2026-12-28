@@ -5,7 +5,7 @@
 | 用途 | 固定クライアント ID | 権限・対象 |
 | --- | --- | --- |
 | ChatGPT | `nnct-guidance-chatgpt` | PKCE S256、登録済み callback 完全一致、MCP resource のみ |
-| Guidance サーバー | `nnct-guidance-mcp-backend` | 専用 Basic 認証。MCP introspection と限定 token exchange のみ |
+| Guidance サーバー | `nnct-guidance-mcp-backend` | MCP introspection は専用 Basic 認証。限定 token exchange は Basic または `client_secret_post` |
 
 ChatGPT の認可 scope は `guidance:read` を必須とし、`guidance:bookmarks:write` と `guidance:tasks:write` を個別に要求できる。ログイン済みでも `/consent` 画面で許可・拒否を選ぶ。認可要求はユーザー・クライアント・scope・resource・期限に束縛され、既存 UI origin、`X-Auth-UI`、使い捨て CSRF トークンを検証する。許可を消費するトランザクションで一度だけ認可コードを作る。
 
