@@ -75,9 +75,11 @@ age-keygen -o "$HOME/.config/taskly-auth/env.age-key"
 4. 新 DB と専用ユーザーを作成します。`taskly_auth` への権限だけを付与します。Taskly の既存 DB ユーザーに認証 DB の権限を付与しません。
 5. 既存ログインを維持した状態で、開発/ステージング環境でコピーと照合を完走します。
 
-現行の Taskly Airflow `backup_mysql` は `MYSQL_DATABASE=taskly` のみを dump し、`taskly_auth` を含みません。認証 DB へ実ユーザーをコピーする前に、認証 DB 専用の暗号化された定期バックアップを構成し、別の MySQL 8.4 環境で SQL を最後まで復元してユーザー件数と OAuth テーブルを照合してください。ファイルの復号や gzip 検査だけでは復元可能とは判定しません。
+Taskly と認証 DB は個別にバックアップします。認証 DB へ実ユーザーをコピーする前に、別の MySQL 8.4 環境で SQL を最後まで復元してユーザー件数と OAuth テーブルを照合してください。ファイルの復号や gzip 検査だけでは復元可能とは判定しません。
 
-`scripts/provision-backup.py` は本番ホストで `taskly_auth` への `SELECT, SHOW VIEW, EVENT, TRIGGER` 権限を持つ backup ユーザーと mode 0600 の `.env.backup.age` を一度だけ作る。既存 Airflow コンテナの MySQL 8.4 `mysqldump`、age recipient、FTPS 資格情報を再利用し、`scripts/run-backup.py` は認証 DB を `/opt/airflow/backups/taskly-auth` へ暗号化してから、既存の非公開 FTPS ディレクトリ内の `taskly-auth` サブディレクトリへ転送・ハッシュ照合する。既存アプリ DB と認証 DB のバックアップ保持・削除を分離するため、両ディレクトリを混ぜない。失敗時は認証サービス用 Discord webhook へ秘密値を含めず通知する。初回手動バックアップが成功した後、ホストの `ubuntu` ユーザーの cron に毎日 03:30 JST の `python3 /home/ubuntu/taskly-auth/scripts/run-backup.py` を登録する。Airflow コンテナが停止している場合はジョブが失敗して通知されるため、復旧後に再実行する。
+`scripts/provision-backup.py` は、`taskly_auth` 専用の読み取り用 DB アカウントと暗号化された環境設定を初回に作ります。本番ホストに `ops/dagu-backup` と `scripts/deploy-dagu-backup.py`、`scripts/auth_env.py` を同じ相対配置でインストールし、管理者として `python3 scripts/deploy-dagu-backup.py` を実行します。配備スクリプトは稼働中の Taskly Dagu から共通の暗号化・FTPS 設定を読み取り、認証 DB 専用の設定と組み合わせます。Compose にはメモリ上の環境ファイルを渡します。資格情報を更新したときは同じ手順でスケジューラーを更新します。
+
+認証バックアップ専用の Dagu スケジューラーが毎日 03:30 JST に実行します。保存先は既存バックアップボリュームの `taskly-auth` と専用 FTPS ディレクトリです。バックアップを手動で検証するには `python3 scripts/run-backup.py` を実行し、Dagu の履歴の成功と `Verified FTPS backup` を確認します。移行時は成功を確認してから、旧 `run-backup.py` の cron エントリーを取り除きます。
 
 実ユーザーの移行後も、別環境で認証 DB を復元し、件数を照合する。
 
@@ -122,7 +124,7 @@ sudo python3 /home/ubuntu/taskly-auth/scripts/check_release_readiness.py \
   --expected-auth-tag <reviewed-main-commit-sha>
 ```
 
-この検査は、認証APIの503ゲート、Taskly側の8個の所有権フラグがすべて0であること、OAuth client secretと内部同期tokenの一致、DSNのUTC設定、コンテナのhardening、内部ネットワーク、元DBのユーザー保持、空の切り替え先DB、公開URL、バックアップcronを一括確認する。最終コピー後は対象DBが空でなくなるため、この事前検査を再実行せず、コピーの `verify` と切り替え後の機能試験を使う。
+この検査は、認証APIの503ゲート、Taskly側の8個の所有権フラグがすべて0であること、OAuth client secretと内部同期tokenの一致、DSNのUTC設定、コンテナのhardening、内部ネットワーク、元DBのユーザー保持、空の切り替え先DB、公開URL、Dagu バックアップスケジューラーを一括確認する。最終コピー後は対象DBが空でなくなるため、この事前検査を再実行せず、コピーの `verify` と切り替え後の機能試験を使う。
 
 切り替え前に以下を実証します。
 

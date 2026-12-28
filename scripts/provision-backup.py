@@ -2,7 +2,7 @@
 """Provision a read-only auth DB backup account and encrypted settings.
 
 Run once on the Taskly production host from /home/ubuntu/taskly-auth. The
-existing Airflow container supplies the age recipient and FTPS credentials;
+existing Taskly Dagu container supplies the age recipient and FTPS credentials;
 this file adds only the auth database account and an isolated backup path.
 """
 
@@ -20,7 +20,7 @@ from auth_env import check_new_env, write_encrypted_env
 
 DATABASE = "taskly_auth"
 USER = "taskly_auth_backup"
-AIRFLOW = "taskly-airflow-scheduler"
+DAGU = "taskly-dagu"
 ENV_FILE = Path(".env.backup")
 MYSQL = [
     "docker", "exec", "-i", "infra-db-1", "sh", "-lc",
@@ -36,9 +36,9 @@ def mysql(statement: str) -> str:
     return result.stdout.strip()
 
 
-def airflow_environment() -> dict[str, str]:
+def dagu_environment() -> dict[str, str]:
     result = subprocess.run(
-        ["docker", "inspect", AIRFLOW], text=True, capture_output=True, check=True
+        ["docker", "inspect", DAGU], text=True, capture_output=True, check=True
     )
     entries = json.loads(result.stdout)[0]["Config"]["Env"]
     values = dict(entry.split("=", 1) for entry in entries if "=" in entry)
@@ -55,14 +55,14 @@ def main() -> None:
         raise RuntimeError("auth database does not exist")
     if mysql(f"SELECT User FROM mysql.user WHERE User='{USER}';"):
         raise RuntimeError("backup database user already exists; refusing to overwrite")
-    airflow = airflow_environment()
+    dagu = dagu_environment()
     version = subprocess.run(
-        ["docker", "exec", AIRFLOW, "mysqldump", "--version"],
+        ["docker", "exec", DAGU, "mysqldump", "--version"],
         text=True, capture_output=True, check=True,
     ).stdout
     if "Ver 8.4." not in version:
-        raise RuntimeError("Airflow must use MySQL 8.4 mysqldump")
-    ftp_parent = airflow.get("FTP_DIR", "/backups").rstrip("/")
+        raise RuntimeError("Dagu must use MySQL 8.4 mysqldump")
+    ftp_parent = dagu.get("FTP_DIR", "/backups").rstrip("/")
     if not ftp_parent.startswith("/") or "\n" in ftp_parent or "\r" in ftp_parent:
         raise RuntimeError("invalid existing FTPS directory")
 
@@ -73,7 +73,7 @@ def main() -> None:
         "MYSQL_DATABASE": DATABASE,
         "DB_HOST": "db",
         "DB_PORT": "3306",
-        "BACKUP_DIR": "/opt/airflow/backups/taskly-auth",
+        "BACKUP_DIR": "/var/lib/taskly/auth-backups",
         "FTP_DIR": ftp_parent + "/taskly-auth",
     }
     write_encrypted_env(ENV_FILE, values)

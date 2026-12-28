@@ -223,10 +223,10 @@ def main() -> int:
         checks.check(http_status(url, method, body) == expected, f"{label} returns {expected}")
 
     try:
-        cron = command(["crontab", "-u", "ubuntu", "-l"])
-        checks.check("scripts/run-backup.py" in cron, "auth backup cron is installed")
-    except RuntimeError:
-        checks.check(False, "auth backup cron is installed")
+        backup = inspect_container("taskly-auth-backup-dagu")
+        checks.check(backup["State"]["Running"], "Auth Dagu backup scheduler is running")
+    except (RuntimeError, KeyError, IndexError):
+        checks.check(False, "Auth Dagu backup scheduler is running")
 
     if checks.failures:
         print(f"NOT READY: {len(checks.failures)} check(s) failed")
