@@ -23,7 +23,7 @@ type authorizationRequest struct {
 }
 
 func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
-	authMethods := []string{"client_secret_basic"}
+	authMethods := []string{"client_secret_basic", "client_secret_post"}
 	grants := []string{"authorization_code", "refresh_token"}
 	scopes := []string{tasklyLoginScope}
 	registry := a.registrySnapshot()
@@ -180,11 +180,21 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
+	for _, param := range []string{"client_id", "client_secret"} {
+		if len(r.Form[param]) != len(r.PostForm[param]) || len(r.PostForm[param]) > 1 {
+			oauthError(w, 400, "invalid_request")
+			return
+		}
+	}
+	if len(r.Form["redirect_uri"]) > 1 || (r.Header.Get("Authorization") != "" && r.PostForm.Get("client_secret") != "") {
+		oauthError(w, 400, "invalid_request")
+		return
+	}
 	if r.Form.Get("grant_type") == mcpExchangeGrant {
 		a.exchangeMCPToken(w, r)
 		return
 	}
-	clientID, ok := a.authenticateTokenClient(w, r)
+	clientID, ok := a.authenticateTokenClient(w, r, true)
 	if !ok {
 		return
 	}
@@ -213,22 +223,24 @@ func (a *app) token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *app) authenticateTokenClient(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if id, secret, hasBasic := r.BasicAuth(); hasBasic {
-		if (r.Form.Get("client_id") == "" || r.Form.Get("client_id") == id) && r.Form.Get("client_secret") == "" {
-			if equal(id, a.clientID) && equal(secret, a.clientSecret) {
+func clientCredentials(r *http.Request, allowSecretPost bool) (id, secret string, ok bool) {
+	formID, formSecret := r.Form.Get("client_id"), r.Form.Get("client_secret")
+	if r.Header.Get("Authorization") == "" {
+		return formID, formSecret, formID != "" && (allowSecretPost || formSecret == "")
+	}
+	id, secret, ok = r.BasicAuth()
+	return id, secret, ok && secret != "" && formSecret == "" && (formID == "" || formID == id)
+}
+
+func (a *app) authenticateTokenClient(w http.ResponseWriter, r *http.Request, allowSecretPost bool) (string, bool) {
+	if id, secret, ok := clientCredentials(r, allowSecretPost); ok {
+		policy := a.resourcePolicy(id)
+		if secret != "" {
+			if (equal(id, a.clientID) && equal(secret, a.clientSecret)) ||
+				(policy != nil && policy.SecretSHA256 != "" && equal(secretDigest(secret), policy.SecretSHA256)) {
 				return id, true
 			}
-			if policy := a.resourcePolicy(id); policy != nil && policy.SecretSHA256 != "" && equal(secretDigest(secret), policy.SecretSHA256) {
-				return id, true
-			}
-		}
-	} else if r.Header.Get("Authorization") == "" && r.Form.Get("client_secret") == "" {
-		id := r.Form.Get("client_id")
-		if policy := a.resourcePolicy(id); policy != nil && policy.SecretSHA256 == "" {
-			return id, true
-		}
-		if _, registered := a.publicClients[id]; registered {
+		} else if _, public := a.publicClients[id]; public || (policy != nil && policy.SecretSHA256 == "") {
 			return id, true
 		}
 	}
@@ -239,7 +251,7 @@ func (a *app) authenticateTokenClient(w http.ResponseWriter, r *http.Request) (s
 
 func (a *app) exchangeCode(w http.ResponseWriter, r *http.Request, authenticatedClientID string) {
 	code, verifier := r.Form.Get("code"), r.Form.Get("code_verifier")
-	if code == "" || !verifierPattern.MatchString(verifier) || !a.registeredRedirect(authenticatedClientID, r.Form.Get("redirect_uri")) {
+	if code == "" || !verifierPattern.MatchString(verifier) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -254,7 +266,9 @@ func (a *app) exchangeCode(w http.ResponseWriter, r *http.Request, authenticated
 	var expires time.Time
 	var used sql.NullTime
 	err = tx.QueryRowContext(r.Context(), `SELECT user_id,client_id,redirect_uri,code_challenge,scope_value,expires_at,used_at FROM oauth_codes WHERE code_hash=? FOR UPDATE`, digest(code)).Scan(&userID, &codeClientID, &redirectURI, &challenge, &scope, &expires, &used)
-	if err != nil || used.Valid || time.Now().UTC().After(expires) || codeClientID != authenticatedClientID || redirectURI != r.Form.Get("redirect_uri") {
+	requestRedirect := r.Form.Get("redirect_uri")
+	if err != nil || used.Valid || time.Now().UTC().After(expires) || codeClientID != authenticatedClientID ||
+		!a.registeredRedirect(authenticatedClientID, redirectURI) || (requestRedirect != "" && requestRedirect != redirectURI) {
 		oauthError(w, 400, "invalid_grant")
 		return
 	}
@@ -378,7 +392,7 @@ func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	clientID, ok := a.authenticateTokenClient(w, r)
+	clientID, ok := a.authenticateTokenClient(w, r, false)
 	if !ok {
 		return
 	}

@@ -313,6 +313,11 @@ func TestMCPOAuthMySQLConsentExchangeAndRevocation(t *testing.T) {
 			t.Fatal("redeemed code for a different resource")
 		}
 		form.Set("resource", mcpTestResource)
+		form.Set("redirect_uri", mcpTestRedirect+"/other")
+		if bad := f.token(form, false); bad.Code != http.StatusBadRequest || mcpDecodeJSON(t, bad)["error"] != "invalid_grant" {
+			t.Fatal("redeemed code with a mismatched redirect URI")
+		}
+		form.Del("redirect_uri")
 		form.Set("code_verifier", strings.Repeat("a", 43))
 		if bad := f.token(form, false); bad.Code < 400 {
 			t.Fatal("redeemed code without PKCE secret")

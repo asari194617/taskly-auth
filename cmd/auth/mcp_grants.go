@@ -22,7 +22,7 @@ func (a *app) storeMCPTokenSet(ctx context.Context, tx *sql.Tx, uid uint64, clie
 
 func (a *app) exchangeMCPCode(w http.ResponseWriter, r *http.Request, authenticatedClient string) {
 	policy := a.resourcePolicy(authenticatedClient)
-	if policy == nil || !singleResource(r.Form, policy.Resource) || !policy.redirectAllowed(r.Form.Get("redirect_uri")) || !verifierPattern.MatchString(r.Form.Get("code_verifier")) || !verifierPattern.MatchString(r.Form.Get("code")) {
+	if policy == nil || !singleResource(r.Form, policy.Resource) || !verifierPattern.MatchString(r.Form.Get("code_verifier")) || !verifierPattern.MatchString(r.Form.Get("code")) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
@@ -43,7 +43,10 @@ func (a *app) exchangeMCPCode(w http.ResponseWriter, r *http.Request, authentica
 	err = tx.QueryRowContext(r.Context(), `SELECT user_id,client_id,redirect_uri,code_challenge,scope_value,resource_uri,expires_at,used_at FROM oauth_codes WHERE code_hash=? FOR UPDATE`, digest(r.Form.Get("code"))).Scan(&uid, &client, &redirect, &challenge, &scope, &resource, &expires, &used)
 	canonical, valid := policy.scopes(scope)
 	h := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-	if err != nil || used.Valid || !expires.After(time.Now().UTC()) || client != authenticatedClient || redirect != r.Form.Get("redirect_uri") || resource != policy.Resource || !valid || canonical != scope || !equal(base64.RawURLEncoding.EncodeToString(h[:]), challenge) || !a.subjectActive(r.Context(), uid) {
+	requestRedirect := r.Form.Get("redirect_uri")
+	if err != nil || used.Valid || !expires.After(time.Now().UTC()) || client != authenticatedClient ||
+		!policy.redirectAllowed(redirect) || (requestRedirect != "" && requestRedirect != redirect) ||
+		resource != policy.Resource || !valid || canonical != scope || !equal(base64.RawURLEncoding.EncodeToString(h[:]), challenge) || !a.subjectActive(r.Context(), uid) {
 		oauthError(w, 400, "invalid_grant")
 		return
 	}
@@ -143,9 +146,9 @@ func (a *app) mcpToken(ctx context.Context, token string) (mcpTokenDetails, bool
 }
 
 func (a *app) exchangeMCPToken(w http.ResponseWriter, r *http.Request) {
-	principal := a.introspectionPrincipal(r)
-	backend, ok := a.registrySnapshot().Backends[principal]
-	if !ok {
+	principal, secret, hasCredentials := clientCredentials(r, true)
+	backend, registered := a.registrySnapshot().Backends[principal]
+	if !hasCredentials || !registered || !equal(secretDigest(secret), backend.SecretSHA256) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="taskly-auth"`)
 		oauthError(w, 401, "invalid_client")
 		return

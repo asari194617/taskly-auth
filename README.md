@@ -129,6 +129,12 @@ python3 scripts/smoke-dev.py
 
 このスモークは認証情報の変更、ブロック、退会・消去まで実行し、指定した開発ユーザーを削除します。専用の使い捨て DB・ユーザーで実行し、再実行前には `seed-dev` でユーザーを作り直してください。public client も検証する場合は、下記の登録に加え `OAUTH_DEV_PUBLIC_CLIENT_ID` と `OAUTH_DEV_PUBLIC_REDIRECT_URI` を渡します。CI の実行条件は [build.yml](.github/workflows/build.yml) を参照してください。
 
+## OAuth トークンエンドポイント
+
+`POST /oauth/token` では、認可コード交換時に `redirect_uri` を省略できます。送信する場合は認可リクエストで使った URI と完全に一致する必要があります。コード交換では引き続き PKCE S256 の `code_verifier` が必須です。
+
+機密クライアントは HTTP Basic（`client_secret_basic`）か、`application/x-www-form-urlencoded` のリクエスト本文に `client_id` と `client_secret` を指定する方式（`client_secret_post`）で認証できます。
+
 ## OAuth public client
 
 `OAUTH_PUBLIC_CLIENTS_JSON` にクライアントを登録します。
