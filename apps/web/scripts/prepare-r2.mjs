@@ -35,7 +35,7 @@ if (staticAssets) {
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), geolocation=(), microphone=()
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://taskly-auth-api.iy0306.com https://o4510197265989632.ingest.us.sentry.io; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://taskly-auth-api.iy0306.com https://o4510197265989632.ingest.us.sentry.io; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 ${["/", ...pages.map((page) => `/${page}`)].map((path) => `${path}\n  Cache-Control: no-cache`).join("\n")}

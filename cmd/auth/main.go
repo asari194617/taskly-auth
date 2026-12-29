@@ -176,6 +176,7 @@ func main() {
 	}
 	go a.runExpiryCleanup(context.Background())
 	api := http.NewServeMux()
+	api.HandleFunc("GET /{$}", a.discovery)
 	api.HandleFunc("GET /healthz", a.health)
 	api.HandleFunc("GET /.well-known/oauth-authorization-server", a.withRegistry((*app).metadata))
 	api.HandleFunc("GET /oauth/authorize", a.withRegistry((*app).authorize))
