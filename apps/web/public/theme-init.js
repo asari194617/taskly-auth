@@ -1,20 +1,25 @@
 (function () {
   var root = document.documentElement;
-  var storedTheme;
-  var storedLanguage;
-  try {
-    storedTheme = localStorage.getItem("taskly-auth-theme");
-    storedLanguage = localStorage.getItem("display_lang");
-  } catch (_) {
-    // Browser preference remains available when storage is blocked.
+  var dark = window.matchMedia?.("(prefers-color-scheme: dark)");
+  function syncTheme() {
+    root.dataset.theme = dark?.matches ? "dark" : "light";
   }
-  var systemDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  var dark = storedTheme === "dark" || (storedTheme !== "light" && systemDark);
-  root.dataset.theme = dark ? "dark" : "light";
-  var preferred = navigator.languages && navigator.languages[0] || navigator.language || "ja";
-  root.lang = storedLanguage === "ja" || storedLanguage === "en"
-    ? storedLanguage
-    : preferred.toLowerCase().startsWith("ja") ? "ja" : "en";
+  syncTheme();
+  dark?.addEventListener?.("change", syncTheme);
+
+  function syncLanguage() {
+    var preferred = navigator.languages?.length ? navigator.languages : [navigator.language || "ja"];
+    for (var language of preferred) {
+      var base = language.toLowerCase().split("-")[0];
+      if (base === "ja" || base === "en") {
+        root.lang = base;
+        return;
+      }
+    }
+    root.lang = "en";
+  }
+  syncLanguage();
+  window.addEventListener("languagechange", syncLanguage);
 
   if (root.lang === "en") {
     document.addEventListener("DOMContentLoaded", function () {
