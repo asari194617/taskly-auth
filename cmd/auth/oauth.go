@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 type authorizationRequest struct {
 	clientID, redirectURI, state, challenge, scope string
 	expires                                        time.Time
+	oidc                                           *oidcAuthorization
 }
 
 func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
@@ -82,8 +84,29 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, 400, "invalid_target")
 			return
 		}
-		if !a.registeredRedirect(q.Get("client_id"), q.Get("redirect_uri")) || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !challengePattern.MatchString(q.Get("code_challenge")) || len(q.Get("state")) < 16 || len(q.Get("state")) > 1024 || q.Get("scope") != tasklyLoginScope {
-			oauthError(w, 400, "invalid_request")
+		clientID, redirect, state, scope := q.Get("client_id"), q.Get("redirect_uri"), q.Get("state"), q.Get("scope")
+		if !a.registeredRedirect(clientID, redirect) || q.Get("response_type") != "code" ||
+			q.Get("code_challenge_method") != "S256" || !challengePattern.MatchString(q.Get("code_challenge")) || len(state) > 1024 {
+			oauthError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		var oidc *oidcAuthorization
+		if a.oidcClient(clientID) {
+			if len(q["client_id"]) != 1 || len(q["redirect_uri"]) != 1 || len(q["state"]) > 1 {
+				oauthError(w, http.StatusBadRequest, "invalid_request")
+				return
+			}
+			var failure string
+			oidc, failure = parseOIDCAuthorization(q)
+			if failure != "" {
+				redirectError(w, r, redirect, state, failure, a.issuer)
+				return
+			}
+			if cookie, err := r.Cookie(a.sessionCookieName()); err == nil {
+				oidc.Previous = digest(cookie.Value)
+			}
+		} else if !a.legacyLoginClient(clientID) || len(state) < 16 || scope != tasklyLoginScope {
+			oauthError(w, http.StatusBadRequest, "invalid_request")
 			return
 		}
 		if !a.allowAuthorizationRequest(w, r) {
@@ -97,8 +120,8 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req := authorizationRequest{
-			clientID: q.Get("client_id"), redirectURI: q.Get("redirect_uri"), state: q.Get("state"),
-			challenge: q.Get("code_challenge"), scope: q.Get("scope"), expires: time.Now().UTC().Add(10 * time.Minute),
+			clientID: clientID, redirectURI: redirect, state: state, scope: scope, oidc: oidc,
+			challenge: q.Get("code_challenge"), expires: time.Now().UTC().Add(browserAuthorizationLifetime),
 		}
 		err = a.saveBrowserAuthorization(w, r, requestID, req)
 		if err != nil {
@@ -112,7 +135,8 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req authorizationRequest
-	err := a.db.QueryRowContext(ctx, `SELECT client_id,redirect_uri,state_value,code_challenge,scope_value,expires_at FROM oauth_authorization_requests WHERE id_hash=?`, digest(requestID)).Scan(&req.clientID, &req.redirectURI, &req.state, &req.challenge, &req.scope, &req.expires)
+	var oidcRequest sql.NullString
+	err := a.db.QueryRowContext(ctx, `SELECT client_id,redirect_uri,state_value,code_challenge,scope_value,expires_at,oidc_request FROM oauth_authorization_requests WHERE id_hash=?`, digest(requestID)).Scan(&req.clientID, &req.redirectURI, &req.state, &req.challenge, &req.scope, &req.expires, &oidcRequest)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !time.Now().UTC().Before(req.expires)) {
 		a.authorizationRestart(w, r)
 		return
@@ -125,10 +149,48 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		a.resumeMCPAuthorization(w, r, requestID)
 		return
 	}
-	userID, ok := a.sessionUser(r)
+	if oidcRequest.Valid {
+		if !a.oidcClient(req.clientID) || !validOIDCScope(req.scope) || json.Unmarshal([]byte(oidcRequest.String), &req.oidc) != nil || req.oidc == nil {
+			oauthError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+	} else if !a.legacyLoginClient(req.clientID) {
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	var session browserSession
+	var ok bool
+	if req.oidc == nil {
+		session.userID, ok = a.sessionUser(r)
+	} else {
+		session, ok = a.lookupOIDCSession(r)
+		ok = ok && req.oidc.acceptsSession(session, req.expires.Add(-browserAuthorizationLifetime), time.Now())
+	}
 	if !ok {
+		if req.oidc != nil && req.oidc.Prompt == "none" {
+			a.failOIDCAuthorization(w, r, requestID, req, "login_required")
+			return
+		}
 		http.Redirect(w, r, a.uiURL+"/login?request_id="+url.QueryEscape(requestID), http.StatusFound)
 		return
+	}
+	var grant any
+	if req.oidc != nil {
+		// Check verified claims before returning a code so the relying party can handle denial.
+		if _, err := oidcClaims(ctx, a.db, session.userID, req.scope); err != nil {
+			failure := "server_error"
+			if errors.Is(err, sql.ErrNoRows) {
+				failure = "access_denied"
+			}
+			a.failOIDCAuthorization(w, r, requestID, req, failure)
+			return
+		}
+		payload, err := json.Marshal(oidcGrant{Nonce: req.oidc.Nonce, AuthTime: session.createdAt.Unix()})
+		if err != nil {
+			a.failOIDCAuthorization(w, r, requestID, req, "server_error")
+			return
+		}
+		grant = string(payload)
 	}
 	code, err := randomToken()
 	if err != nil {
@@ -155,7 +217,7 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_request")
 		return
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_codes (code_hash,user_id,client_id,redirect_uri,code_challenge,scope_value,expires_at) VALUES (?,?,?,?,?,?,?)`, digest(code), userID, req.clientID, req.redirectURI, req.challenge, req.scope, time.Now().UTC().Add(2*time.Minute))
+	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_codes (code_hash,user_id,client_id,redirect_uri,code_challenge,scope_value,expires_at,oidc_grant) VALUES (?,?,?,?,?,?,?,?)`, digest(code), session.userID, req.clientID, req.redirectURI, req.challenge, req.scope, time.Now().UTC().Add(2*time.Minute), grant)
 	if err != nil || tx.Commit() != nil {
 		oauthError(w, 500, "server_error")
 		a.alerts.send("Taskly auth authorization code storage failed")
@@ -164,7 +226,9 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	redirect, _ := url.Parse(req.redirectURI)
 	query := redirect.Query()
 	query.Set("code", code)
-	query.Set("state", req.state)
+	if req.state != "" {
+		query.Set("state", req.state)
+	}
 	query.Set("iss", a.issuer)
 	redirect.RawQuery = query.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound)
@@ -258,7 +322,7 @@ func (a *app) authenticateTokenClient(w http.ResponseWriter, r *http.Request, al
 				(policy != nil && policy.SecretSHA256 != "" && equal(secretDigest(secret), policy.SecretSHA256)) {
 				return id, true
 			}
-		} else if _, public := a.publicClients[id]; public || (policy != nil && policy.SecretSHA256 == "") {
+		} else if public, exists := a.publicClients[id]; (exists && !public.OIDC) || (policy != nil && policy.SecretSHA256 == "") {
 			return id, true
 		}
 	}
@@ -283,10 +347,12 @@ func (a *app) exchangeCode(w http.ResponseWriter, r *http.Request, authenticated
 	var codeClientID, redirectURI, challenge, scope string
 	var expires time.Time
 	var used sql.NullTime
-	err = tx.QueryRowContext(r.Context(), `SELECT user_id,client_id,redirect_uri,code_challenge,scope_value,expires_at,used_at FROM oauth_codes WHERE code_hash=? FOR UPDATE`, digest(code)).Scan(&userID, &codeClientID, &redirectURI, &challenge, &scope, &expires, &used)
+	var oidcGrant sql.NullString
+	err = tx.QueryRowContext(r.Context(), `SELECT user_id,client_id,redirect_uri,code_challenge,scope_value,expires_at,used_at,oidc_grant FROM oauth_codes WHERE code_hash=? FOR UPDATE`, digest(code)).Scan(&userID, &codeClientID, &redirectURI, &challenge, &scope, &expires, &used, &oidcGrant)
 	requestRedirect := r.Form.Get("redirect_uri")
 	if err != nil || used.Valid || time.Now().UTC().After(expires) || codeClientID != authenticatedClientID ||
-		!a.registeredRedirect(authenticatedClientID, redirectURI) || (requestRedirect != "" && requestRedirect != redirectURI) {
+		!a.registeredRedirect(authenticatedClientID, redirectURI) || (requestRedirect != "" && requestRedirect != redirectURI) ||
+		oidcGrant.Valid != a.oidcClient(authenticatedClientID) || (oidcGrant.Valid && requestRedirect != redirectURI) {
 		oauthError(w, 400, "invalid_grant")
 		return
 	}
@@ -302,6 +368,10 @@ func (a *app) exchangeCode(w http.ResponseWriter, r *http.Request, authenticated
 	}
 	if _, err = tx.ExecContext(r.Context(), `UPDATE oauth_codes SET used_at=UTC_TIMESTAMP() WHERE code_hash=?`, digest(code)); err != nil {
 		oauthError(w, 500, "server_error")
+		return
+	}
+	if oidcGrant.Valid {
+		a.exchangeOIDCGrant(w, r, tx, userID, authenticatedClientID, scope, oidcGrant.String)
 		return
 	}
 	access, refresh, family, err := newTokenSet()
@@ -330,12 +400,18 @@ func newTokenSet() (string, string, string, error) {
 	return access, refresh, digest(family), err
 }
 
+const accessTokenLifetime = 15 * time.Minute
+
+func storeAccessToken(ctx context.Context, tx *sql.Tx, userID uint64, clientID, scope, access string, family any) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO oauth_access_tokens (token_hash,family_id,user_id,client_id,scope_value,expires_at) VALUES (?,?,?,?,?,?)`, digest(access), family, userID, clientID, scope, time.Now().UTC().Add(accessTokenLifetime))
+	return err
+}
+
 func (a *app) storeTokenSet(ctx context.Context, tx *sql.Tx, userID uint64, clientID, scope, access, refresh, family string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO oauth_access_tokens (token_hash,family_id,user_id,client_id,scope_value,expires_at) VALUES (?,?,?,?,?,?)`, digest(access), family, userID, clientID, scope, time.Now().UTC().Add(15*time.Minute))
-	if err != nil {
+	if err := storeAccessToken(ctx, tx, userID, clientID, scope, access, family); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens (token_hash,family_id,user_id,client_id,scope_value,expires_at) VALUES (?,?,?,?,?,?)`, digest(refresh), family, userID, clientID, scope, time.Now().UTC().Add(30*24*time.Hour))
+	_, err := tx.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens (token_hash,family_id,user_id,client_id,scope_value,expires_at) VALUES (?,?,?,?,?,?)`, digest(refresh), family, userID, clientID, scope, time.Now().UTC().Add(30*24*time.Hour))
 	return err
 }
 
@@ -348,7 +424,7 @@ func revokeFamily(ctx context.Context, tx *sql.Tx, family string) error {
 }
 
 func writeTokens(w http.ResponseWriter, access, refresh, scope string) {
-	jsonResponse(w, 200, map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 900, "refresh_token": refresh, "scope": scope})
+	jsonResponse(w, 200, map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": int(accessTokenLifetime.Seconds()), "refresh_token": refresh, "scope": scope})
 }
 
 func (a *app) refresh(w http.ResponseWriter, r *http.Request, authenticatedClientID string) {
@@ -498,18 +574,37 @@ func (a *app) recentSessionUser(r *http.Request) (uint64, bool) {
 	return a.sessionUserWithFreshness(r, true)
 }
 
+type browserSession struct {
+	userID    uint64
+	createdAt time.Time
+	hash      string
+}
+
+const activeBrowserSession = ` FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP() AND u.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?))`
+
 func (a *app) sessionUserWithFreshness(r *http.Request, recent bool) (uint64, bool) {
 	cookie, err := r.Cookie(a.sessionCookieName())
 	if err != nil || cookie.Value == "" {
 		return 0, false
 	}
 	jst := time.Now().In(time.FixedZone("JST", 9*3600))
-	query := `SELECT s.user_id FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP() AND u.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?))`
+	query := "SELECT s.user_id" + activeBrowserSession
 	if recent {
 		query += ` AND s.created_at>UTC_TIMESTAMP()-INTERVAL 10 MINUTE`
 	}
 	id, err := scanUserID(a.db.QueryRowContext(r.Context(), query, digest(cookie.Value), jst))
 	return id, err == nil
+}
+
+func (a *app) lookupOIDCSession(r *http.Request) (browserSession, bool) {
+	cookie, err := r.Cookie(a.sessionCookieName())
+	if err != nil || cookie.Value == "" {
+		return browserSession{}, false
+	}
+	jst := time.Now().In(time.FixedZone("JST", 9*3600))
+	session := browserSession{hash: digest(cookie.Value)}
+	err = a.db.QueryRowContext(r.Context(), "SELECT s.user_id,s.created_at"+activeBrowserSession, session.hash, jst).Scan(&session.userID, &session.createdAt)
+	return session, err == nil
 }
 
 func redirectError(w http.ResponseWriter, r *http.Request, redirectURI, state, code, issuer string) {
@@ -520,7 +615,9 @@ func redirectError(w http.ResponseWriter, r *http.Request, redirectURI, state, c
 	}
 	q := u.Query()
 	q.Set("error", code)
-	q.Set("state", state)
+	if state != "" {
+		q.Set("state", state)
+	}
 	q.Set("iss", issuer)
 	u.RawQuery = q.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
