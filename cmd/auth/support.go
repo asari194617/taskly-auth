@@ -325,6 +325,12 @@ func (a *app) cleanupExpiredRows(ctx context.Context) error {
 			return err
 		}
 	}
+	if a.agent != nil {
+		_, err := a.db.ExecContext(ctx, `DELETE FROM auth_agent_registrations WHERE claim_expires_at<=UTC_TIMESTAMP()
+			AND (assertion_expires_at IS NULL OR assertion_expires_at<=UTC_TIMESTAMP())
+			AND (access_expires_at IS NULL OR access_expires_at<=UTC_TIMESTAMP()) LIMIT 500`)
+		return err
+	}
 	return nil
 }
 
