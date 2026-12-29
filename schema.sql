@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_requests (
   resource_uri VARCHAR(2048) NULL,
   consent_user_id BIGINT UNSIGNED NULL,
   consent_csrf_hash CHAR(64) NULL,
+  oidc_request JSON NULL,
   expires_at DATETIME NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_oauth_authorization_expires (expires_at)
@@ -124,6 +125,7 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   code_challenge VARCHAR(128) NOT NULL,
   scope_value VARCHAR(255) NOT NULL,
   resource_uri VARCHAR(2048) NULL,
+  oidc_grant JSON NULL,
   expires_at DATETIME NOT NULL,
   used_at DATETIME,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

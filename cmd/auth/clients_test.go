@@ -9,7 +9,7 @@ import (
 )
 
 func TestPublicClientRegistrationAndLoopbackRedirect(t *testing.T) {
-	clients, err := parsePublicClients(`[{"client_id":"taskly-dev","redirect_uri":"http://127.0.0.1/callback"},{"client_id":"taskly-mobile","redirect_uri":"com.example.taskly:/callback","login_start_uri":"https://example.test/start?restart=1"}]`, "taskly-web")
+	clients, err := parsePublicClients(`[{"client_id":"taskly-dev","redirect_uri":"http://127.0.0.1/callback"},{"client_id":"taskly-mobile","redirect_uris":["com.example.taskly:/callback","https://mobile.example.test/callback"],"login_start_uri":"https://example.test/start?restart=1"}]`, "taskly-web")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +31,8 @@ func TestPublicClientRegistrationAndLoopbackRedirect(t *testing.T) {
 		{"taskly-dev", "http://localhost:49152/callback", false},
 		{"taskly-dev", "http://127.0.0.1:0/callback", false},
 		{"taskly-mobile", "com.example.taskly:/callback", true},
+		{"taskly-mobile", "https://mobile.example.test/callback", true},
+		{"taskly-mobile", "https://mobile.example.test/callback/", false},
 		{"taskly-mobile", "com.example.taskly:/other", false},
 		{"unknown", "com.example.taskly:/callback", false},
 	} {
@@ -42,6 +44,12 @@ func TestPublicClientRegistrationAndLoopbackRedirect(t *testing.T) {
 
 func TestInvalidPublicRegistration(t *testing.T) {
 	for _, raw := range []string{
+		`[{"client_id":"x","redirect_uris":[]}]`,
+		`[{"client_id":"x","redirect_uri":"https://example.test/cb","redirect_uris":["https://other.test/cb"]}]`,
+		`[{"client_id":"x","redirect_uris":["https://example.test/cb","https://example.test/cb"]}]`,
+		`[{"client_id":"x","redirect_uris":["https://example.test/cb","https://example.test/cb#"]}]`,
+		`[{"client_id":"x","redirect_uris":["onepassword://sso/oidc/redirect"]}]`,
+		`[{"client_id":"x","oidc":true,"redirect_uris":["onepassword://sso/oidc/redirect/other"]}]`,
 		`[{"client_id":"taskly-web","redirect_uri":"https://example.test/callback"}]`,
 		`[{"client_id":"x","redirect_uri":"http://example.test/callback"}]`,
 		`[{"client_id":"x","redirect_uri":"https://example.test/callback#fragment"}]`,

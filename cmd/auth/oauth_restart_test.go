@@ -12,7 +12,7 @@ import (
 
 func TestAuthorizationRestart(t *testing.T) {
 	requestID := strings.Repeat("a", 43)
-	columns := []string{"client_id", "redirect_uri", "state_value", "code_challenge", "scope_value", "expires_at"}
+	columns := []string{"client_id", "redirect_uri", "state_value", "code_challenge", "scope_value", "expires_at", "oidc_request"}
 	for _, tt := range []struct {
 		name     string
 		query    string
@@ -32,7 +32,7 @@ func TestAuthorizationRestart(t *testing.T) {
 			a := mcpTestApp()
 			rows := mcpSQLStep{query: "FROM oauth_authorization_requests", columns: columns}
 			if !tt.expiry.IsZero() {
-				rows.values = [][]driver.Value{{a.clientID, a.redirectURI, "state", "challenge", "taskly:login", tt.expiry}}
+				rows.values = [][]driver.Value{{a.clientID, a.redirectURI, "state", "challenge", "taskly:login", tt.expiry, nil}}
 			}
 			r := httptest.NewRequest(http.MethodGet, "/oauth/authorize"+tt.query, nil)
 			q := r.URL.Query()
