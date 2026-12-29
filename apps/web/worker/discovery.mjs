@@ -33,6 +33,9 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const cors = { "Access-Control-Allow-Origin": "*" };
+    if (path === "/.well-known/agent-card.json") {
+      return Response.redirect("https://taskly.iy0306.com/.well-known/agent-card.json", 307);
+    }
     if (path === "/robots.txt") {
       return reply(request, `User-agent: *\nAllow: /\nContent-Signal: search=no, ai-train=no, ai-input=yes\nSitemap: ${origin}/sitemap.xml\n`, "text/plain; charset=utf-8");
     }

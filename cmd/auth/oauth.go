@@ -41,7 +41,7 @@ func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	jsonResponse(w, 200, map[string]any{
+	metadata := map[string]any{
 		"issuer":                                a.issuer,
 		"authorization_endpoint":                a.issuer + "/oauth/authorize",
 		"token_endpoint":                        a.issuer + "/oauth/token",
@@ -53,7 +53,20 @@ func (a *app) metadata(w http.ResponseWriter, r *http.Request) {
 		"scopes_supported":                      scopes,
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": authMethods,
-	})
+	}
+	if a.agent != nil && a.ready {
+		metadata["grant_types_supported"] = append(grants, agentGrantClaim, agentGrantJWT)
+		metadata["scopes_supported"] = append(scopes, agentScope)
+		metadata["protected_resources"] = []string{a.agent.resource}
+		metadata["agent_auth"] = map[string]any{
+			"skill":                    a.issuer + "/auth.md",
+			"identity_endpoint":        a.issuer + "/agent/identity",
+			"identity_types_supported": []string{"service_auth"},
+			"claim_endpoint":           a.issuer + agentClaimPath,
+			"claim_grant_type":         agentGrantClaim,
+		}
+	}
+	jsonResponse(w, 200, metadata)
 }
 
 func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
@@ -176,8 +189,13 @@ func (a *app) authenticateClient(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *app) token(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, 400, "invalid_request")
+		return
+	}
+	if grant := r.PostForm.Get("grant_type"); a.agent != nil && (grant == agentGrantClaim || grant == agentGrantJWT) {
+		a.agentToken(w, r, grant)
 		return
 	}
 	for _, param := range []string{"client_id", "client_secret"} {
@@ -390,6 +408,10 @@ func (a *app) introspect(w http.ResponseWriter, r *http.Request) {
 func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, 400, "invalid_request")
+		return
+	}
+	if a.agent != nil && strings.HasPrefix(r.PostForm.Get("token"), agentTokenPrefix) {
+		a.revokeAgent(w, r)
 		return
 	}
 	clientID, ok := a.authenticateTokenClient(w, r, false)
