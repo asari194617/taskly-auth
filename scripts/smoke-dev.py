@@ -237,13 +237,13 @@ assert callback_query["state"] == [state]
 assert callback_query["iss"] == [api]
 code = callback_query["code"][0]
 
-response = token_request({"grant_type": "authorization_code", "code": code,
-                          "redirect_uri": redirect_uri, "code_verifier": verifier})
+exchange = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier}
+assert token_request({**exchange, "redirect_uri": redirect_uri + "/other"}).status == 400
+response = request(api + "/oauth/token", {**exchange, "client_id": client_id, "client_secret": client_secret})
 assert response.status == 200, response.read()
 tokens = json.load(response)
 assert tokens["token_type"] == "Bearer"
-assert token_request({"grant_type": "authorization_code", "code": code,
-                      "redirect_uri": redirect_uri, "code_verifier": verifier}).status == 400
+assert token_request(exchange).status == 400
 
 response = request(api + "/oauth/userinfo", headers={"Authorization": "Bearer " + tokens["access_token"]})
 assert response.status == 200

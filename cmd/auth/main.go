@@ -15,6 +15,7 @@ import (
 )
 
 type app struct {
+	agent                   *agentConfig
 	db                      *sql.DB
 	issuer                  string
 	uiURL                   string
@@ -162,6 +163,18 @@ func main() {
 		alerts.sendSync("Taskly auth startup failed: database schema unavailable")
 		log.Fatal("OAuth schema: ", err)
 	}
+	a.agent, err = parseAgentConfig(env("AUTH_AGENT_ENABLED", "0"), os.Getenv("AUTH_AGENT_RESOURCE"), os.Getenv("AUTH_AGENT_SIGNING_KEY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if a.agent != nil {
+		if !a.secure {
+			log.Fatal("agent registration requires an HTTPS Taskly Auth issuer")
+		}
+		if _, err := a.db.ExecContext(context.Background(), agentRegistrationsTable); err != nil {
+			log.Fatal("agent registration schema initialization failed")
+		}
+	}
 	if err := a.ensureResourceRegistry(context.Background()); err != nil {
 		log.Fatal("OAuth registry initialization failed")
 	}
@@ -176,6 +189,10 @@ func main() {
 	}
 	go a.runExpiryCleanup(context.Background())
 	api := http.NewServeMux()
+	api.HandleFunc("GET /{$}", a.discovery)
+	if a.agent != nil {
+		a.registerAgentRoutes(api)
+	}
 	api.HandleFunc("GET /healthz", a.health)
 	api.HandleFunc("GET /.well-known/oauth-authorization-server", a.withRegistry((*app).metadata))
 	api.HandleFunc("GET /oauth/authorize", a.withRegistry((*app).authorize))
@@ -238,11 +255,12 @@ func (a *app) wrapAPI(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		if origin := r.Header.Get("Origin"); origin != "" {
-			if origin != a.uiURL {
+			agentConfirmation := a.agent != nil && r.URL.Path == agentCompletePath && origin == a.issuer
+			if origin != a.uiURL && !agentConfirmation {
 				http.Error(w, "origin not allowed", http.StatusForbidden)
 				return
 			}
-			w.Header().Set("Access-Control-Allow-Origin", a.uiURL)
+			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Auth-UI")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")

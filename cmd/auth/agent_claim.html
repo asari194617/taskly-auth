@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>エージェント登録 | Taskly</title>
+<style>
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; padding: 24px; }
+main { max-width: 32rem; margin: 6vh auto; line-height: 1.6; }
+label, input, button { display: block; }
+input, button { font: inherit; padding: .6rem; margin: .4rem 0 1rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Taskly エージェント登録</h1>
+{{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+{{if .Login}}<a href="{{.Login}}" target="_blank" rel="noreferrer">Taskly にログイン（別のタブ）</a>{{end}}
+{{if .Form}}
+<p>この登録でエージェントが取得できるのは、公開ガイドを読むための権限です。自分が開始した登録であることを確認し、エージェントに表示された6桁のコードを入力してください。</p>
+<form method="post" action="/agent/identity/claim/complete">
+  <input type="hidden" name="attempt" value="{{.Attempt}}">
+  <label for="user-code">確認コード</label>
+  <input id="user-code" name="user_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>
+  <button type="submit">エージェントを登録</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

@@ -1,0 +1,52 @@
+name: taskly-auth-backup
+
+services:
+  scheduler:
+    container_name: taskly-auth-backup-dagu
+    image: ghcr.io/asari194617/taskly/dagu@sha256:3eda8560c24bc574055b7b4a0f8f015f4e2015502262a26ebfdf0b52ba3fe3d5
+    command: ["scheduler"]
+    user: "50000:50000"
+    env_file:
+      - path: ${AUTH_DAGU_ENV_FILE:?use the Auth Dagu provisioning script}
+        format: raw
+    environment:
+      DAGU_DAGS_DIR: /etc/dagu/auth-backup
+      DAGU_TZ: Asia/Tokyo
+      TZ: Asia/Tokyo
+      BACKUP_DIR: /var/lib/taskly/auth-backups
+      DAGU_ENV_PASSTHROUGH: DB_HOST,DB_PORT,MYSQL_USER,MYSQL_PASSWORD,MYSQL_DATABASE,BACKUP_DIR,BACKUP_AGE_RECIPIENT,BACKUP_RETENTION_DAYS,BACKUP_MIN_COPIES,FTP_HOST,FTP_PORT,FTP_USER,FTP_PASSWORD,FTP_DIR,DISCORD_WEBHOOK_URL
+    volumes:
+      - ./dags:/etc/dagu/auth-backup:ro
+      - dagu-state:/var/lib/dagu
+      - type: volume
+        source: backups
+        target: /var/lib/taskly/auth-backups
+        volume:
+          nocopy: true
+          subpath: taskly-auth
+    tmpfs:
+      - /tmp
+    networks: [taskly]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    restart: unless-stopped
+    cpus: 0.75
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  dagu-state:
+  backups:
+    external: true
+    name: infra_airflow-backups
+
+networks:
+  taskly:
+    external: true
+    name: infra_default

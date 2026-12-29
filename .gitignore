@@ -9,3 +9,5 @@ apps/web/node_modules/
 mcp-coverage.*
 
 apps/web/.cloudflare/
+apps/web/worker/.cloudflare/
+apps/web/worker/.wrangler/

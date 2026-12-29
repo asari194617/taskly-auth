@@ -129,6 +129,12 @@ python3 scripts/smoke-dev.py
 
 このスモークは認証情報の変更、ブロック、退会・消去まで実行し、指定した開発ユーザーを削除します。専用の使い捨て DB・ユーザーで実行し、再実行前には `seed-dev` でユーザーを作り直してください。public client も検証する場合は、下記の登録に加え `OAUTH_DEV_PUBLIC_CLIENT_ID` と `OAUTH_DEV_PUBLIC_REDIRECT_URI` を渡します。CI の実行条件は [build.yml](.github/workflows/build.yml) を参照してください。
 
+## OAuth トークンエンドポイント
+
+`POST /oauth/token` では、認可コード交換時に `redirect_uri` を省略できます。送信する場合は認可リクエストで使った URI と完全に一致する必要があります。コード交換では引き続き PKCE S256 の `code_verifier` が必須です。
+
+機密クライアントは HTTP Basic（`client_secret_basic`）か、`application/x-www-form-urlencoded` のリクエスト本文に `client_id` と `client_secret` を指定する方式（`client_secret_post`）で認証できます。
+
 ## OAuth public client
 
 `OAUTH_PUBLIC_CLIENTS_JSON` にクライアントを登録します。
@@ -181,3 +187,14 @@ native アプリの実装はこのリポジトリにありません。本番ク�
 ## QA 環境
 
 [認証 QA の運用手順](docs/qa.md) にログインの検証方法、ブランチ運用、配備手順を記載しています。
+
+## Auth.md エージェント登録
+
+`AUTH_AGENT_ENABLED=1` を設定した環境では、既存の Taskly アカウントでログインし、エージェントが表示した6桁のコードを確認する User Claimed 方式を利用できます。メールアドレスを指定しただけでは資格情報を発行しません。
+
+- `AUTH_AGENT_RESOURCE` に公開ガイドサービスの HTTPS オリジンを指定します。
+- `AUTH_AGENT_SIGNING_KEY` に、エージェント登録専用の32バイト以上のランダム値をパディングなしの Base64URL で設定します。
+- `/auth.md` と OAuth メタデータで登録先を確認できます。確認コードは最大10分で失効し、発行するアクセストークンは5分間有効です。スコープは `taskly:agent:guides` のみです。
+- 確認リンクのクエリ、確認フォームの本文、認証ヘッダーをログから除外してください。再発行では、現在有効なエージェント用アクセストークンを更新します。
+
+機能は既定で無効です。エージェント登録とエージェント用トークンは専用テーブルで管理します。
