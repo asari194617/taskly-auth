@@ -16,7 +16,6 @@ import (
 
 type app struct {
 	agent                   *agentConfig
-	oidc                    *oidcProvider
 	db                      *sql.DB
 	issuer                  string
 	uiURL                   string
@@ -119,9 +118,6 @@ func main() {
 		alerts.sendSync("Taskly auth startup failed: public client registration invalid")
 		log.Fatal(err)
 	}
-	if err := a.configureOIDC(os.Getenv("AUTH_OIDC_SIGNING_KEY")); err != nil {
-		log.Fatal(err)
-	}
 	a.mcp, err = parseMCPOAuthConfig(env("OAUTH_MCP_ENABLED", "0"), os.Getenv("OAUTH_MCP_REDIRECT_URI"), os.Getenv("OAUTH_MCP_RESOURCE"), os.Getenv("OAUTH_MCP_TASKLY_RESOURCE"), os.Getenv("OAUTH_MCP_BACKEND_SECRET"), env("NODE_ENV", "development") == "production")
 	if err != nil {
 		log.Fatal("MCP OAuth configuration invalid")
@@ -194,7 +190,6 @@ func main() {
 	go a.runExpiryCleanup(context.Background())
 	api := http.NewServeMux()
 	api.HandleFunc("GET /{$}", a.discovery)
-	a.registerOIDCRoutes(api)
 	if a.agent != nil {
 		a.registerAgentRoutes(api)
 	}
@@ -259,7 +254,7 @@ func (a *app) wrapAPI(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		if origin := r.Header.Get("Origin"); origin != "" && !a.oidcCORS(w, r.URL.Path, origin) {
+		if origin := r.Header.Get("Origin"); origin != "" {
 			agentConfirmation := a.agent != nil && r.URL.Path == agentCompletePath && origin == a.issuer
 			if origin != a.uiURL && !agentConfirmation {
 				http.Error(w, "origin not allowed", http.StatusForbidden)

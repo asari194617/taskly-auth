@@ -133,6 +133,6 @@ func (a *app) legacyLoginClient(client string) bool {
 	if client == a.clientID {
 		return true
 	}
-	registration, ok := a.publicClients[client]
-	return ok && !registration.OIDC
+	_, ok := a.publicClients[client]
+	return ok
 }

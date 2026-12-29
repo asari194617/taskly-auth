@@ -4,17 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 )
 
 type publicClientRegistration struct {
-	ClientID      string   `json:"client_id"`
-	RedirectURI   string   `json:"redirect_uri,omitempty"`
-	RedirectURIs  []string `json:"redirect_uris,omitempty"`
-	OIDC          bool     `json:"oidc,omitempty"`
-	LoginStartURI string   `json:"login_start_uri,omitempty"`
+	ClientID      string `json:"client_id"`
+	RedirectURI   string `json:"redirect_uri"`
+	LoginStartURI string `json:"login_start_uri,omitempty"`
 }
 
 func parsePublicClients(raw, confidentialID string) (map[string]publicClientRegistration, error) {
@@ -27,24 +24,12 @@ func parsePublicClients(raw, confidentialID string) (map[string]publicClientRegi
 		return nil, fmt.Errorf("invalid public client registration")
 	}
 	for _, registration := range registrations {
-		id := registration.ClientID
-		if id == "" || len(id) > 128 || id == confidentialID {
-			return nil, fmt.Errorf("invalid public client ID")
+		id, redirect := registration.ClientID, registration.RedirectURI
+		if id == "" || len(id) > 128 || id == confidentialID || redirect == "" || len(redirect) > 2048 {
+			return nil, fmt.Errorf("invalid or duplicate public client ID")
 		}
-		if _, exists := clients[id]; exists {
-			return nil, fmt.Errorf("duplicate public client ID")
-		}
-		if (registration.RedirectURI == "" && len(registration.RedirectURIs) == 0) ||
-			(registration.RedirectURI != "" && registration.RedirectURIs != nil) {
-			return nil, fmt.Errorf("set either redirect_uri or a non-empty redirect_uris list")
-		}
-		seen := map[string]bool{}
-		for _, redirect := range registration.redirects() {
-			native1Password := registration.OIDC && redirect == "onepassword://sso/oidc/redirect"
-			if len(redirect) > 2048 || seen[redirect] || (!native1Password && !validPublicRedirect(redirect)) {
-				return nil, fmt.Errorf("invalid or duplicate public client redirect")
-			}
-			seen[redirect] = true
+		if _, exists := clients[id]; exists || !validPublicRedirect(redirect) {
+			return nil, fmt.Errorf("invalid or duplicate public client redirect")
 		}
 		if registration.LoginStartURI != "" && !validLoginStartURI(registration.LoginStartURI) {
 			return nil, fmt.Errorf("invalid public client login start URI")
@@ -52,13 +37,6 @@ func parsePublicClients(raw, confidentialID string) (map[string]publicClientRegi
 		clients[id] = registration
 	}
 	return clients, nil
-}
-
-func (c publicClientRegistration) redirects() []string {
-	if c.RedirectURI != "" {
-		return []string{c.RedirectURI}
-	}
-	return c.RedirectURIs
 }
 
 func validLoginStartURI(raw string) bool {
@@ -76,7 +54,7 @@ func (a *app) registeredLoginStartURI(clientID string) string {
 
 func validPublicRedirect(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || strings.Contains(raw, "#") || u.User != nil || u.Opaque != "" {
+	if err != nil || u.Scheme == "" || u.Fragment != "" || u.User != nil || u.Opaque != "" {
 		return false
 	}
 	switch u.Scheme {
@@ -104,24 +82,21 @@ func (a *app) registeredRedirect(clientID, redirect string) bool {
 	if !ok {
 		return false
 	}
-	redirects := registration.redirects()
-	if slices.Contains(redirects, redirect) {
+	registered := registration.RedirectURI
+	if redirect == registered {
 		return true
 	}
+	base, err := url.Parse(registered)
+	if err != nil || base.Scheme != "http" || !isLoopbackRedirectHost(base.Hostname()) {
+		return false
+	}
 	actual, err := url.Parse(redirect)
-	if err != nil || actual.Scheme != "http" || actual.User != nil || strings.Contains(redirect, "#") || actual.Opaque != "" {
+	if err != nil || actual.Scheme != "http" || actual.User != nil || actual.Fragment != "" || actual.Opaque != "" {
 		return false
 	}
 	port, err := strconv.Atoi(actual.Port())
 	if err != nil || port < 1 || port > 65535 {
 		return false
 	}
-	for _, registered := range redirects {
-		base, err := url.Parse(registered)
-		if err == nil && base.Scheme == "http" && isLoopbackRedirectHost(base.Hostname()) &&
-			base.Hostname() == actual.Hostname() && base.EscapedPath() == actual.EscapedPath() && base.RawQuery == actual.RawQuery {
-			return true
-		}
-	}
-	return false
+	return base.Hostname() == actual.Hostname() && base.EscapedPath() == actual.EscapedPath() && base.RawQuery == actual.RawQuery
 }

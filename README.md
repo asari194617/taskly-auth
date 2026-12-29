@@ -147,8 +147,6 @@ Authorization Code + PKCE S256 が必須です。token endpoint には `client_i
 
 native アプリの実装はこのリポジトリにありません。本番クライアントは実際の redirect URI と端末でのコールバック検証が完了してから登録します。
 
-複数のコールバックを使うクライアントは `redirect_uri` の代わりに `redirect_uris` を指定します。1Password Business の SSO を接続するには、[OpenID Connect の設定手順](docs/oidc-1password.md)を参照してください。
-
 ## 本番構成と切り替え
 
 | 用途 | URL / 設定 |

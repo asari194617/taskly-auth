@@ -923,12 +923,12 @@ func TestMCPDelegatedIntrospectionRevalidatesOriginalAuthority(t *testing.T) {
 	}
 }
 
-func TestOAuthGrantSchemaUpgradesAreNullableAndRepeatable(t *testing.T) {
+func TestMCPSchemaUpgradesAreNullableAndRepeatable(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "upgrade", true: "already upgraded"}[existing], func(t *testing.T) {
 			steps := []mcpSQLStep{}
 			for _, column := range []struct{ table, name string }{
-				{"oauth_authorization_requests", "resource_uri"}, {"oauth_authorization_requests", "consent_user_id"}, {"oauth_authorization_requests", "consent_csrf_hash"}, {"oauth_codes", "resource_uri"}, {"oauth_authorization_requests", "oidc_request"}, {"oauth_codes", "oidc_grant"}, {"oauth_access_tokens", "resource_uri"}, {"oauth_access_tokens", "parent_token_hash"}, {"oauth_refresh_tokens", "resource_uri"},
+				{"oauth_authorization_requests", "resource_uri"}, {"oauth_authorization_requests", "consent_user_id"}, {"oauth_authorization_requests", "consent_csrf_hash"}, {"oauth_codes", "resource_uri"}, {"oauth_access_tokens", "resource_uri"}, {"oauth_access_tokens", "parent_token_hash"}, {"oauth_refresh_tokens", "resource_uri"},
 			} {
 				count := int64(0)
 				if existing {
@@ -947,7 +947,7 @@ func TestOAuthGrantSchemaUpgradesAreNullableAndRepeatable(t *testing.T) {
 			}
 			a := mcpTestApp()
 			a.db = mcpScriptDB(t, steps...)
-			if err := a.ensureOAuthGrantColumns(t.Context()); err != nil {
+			if err := a.ensureMCPSchema(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -963,7 +963,7 @@ func TestOAuthGrantSchemaUpgradesAreNullableAndRepeatable(t *testing.T) {
 			}
 			a := mcpTestApp()
 			a.db = mcpScriptDB(t, steps...)
-			if err := a.ensureOAuthGrantColumns(t.Context()); err == nil {
+			if err := a.ensureMCPSchema(t.Context()); err == nil {
 				t.Fatal("migration suppressed a database failure")
 			}
 		})
