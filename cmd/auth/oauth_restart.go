@@ -2,17 +2,13 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"time"
 )
 
-const (
-	browserAuthorizationLifetime = 10 * time.Minute
-	loginRestartGrace            = 5 * time.Minute
-)
+const loginRestartGrace = 5 * time.Minute
 
 func (a *app) loginRestartCookieName() string {
 	if a.secure {
@@ -30,18 +26,10 @@ func (a *app) loginRestartBrowser(r *http.Request) string {
 }
 
 func (a *app) saveBrowserAuthorization(w http.ResponseWriter, r *http.Request, requestID string, req authorizationRequest) error {
-	const insert = `INSERT INTO oauth_authorization_requests (id_hash,client_id,redirect_uri,state_value,code_challenge,scope_value,expires_at,oidc_request) VALUES (?,?,?,?,?,?,?,?)`
+	const insert = `INSERT INTO oauth_authorization_requests (id_hash,client_id,redirect_uri,state_value,code_challenge,scope_value,expires_at) VALUES (?,?,?,?,?,?,?)`
 	ctx := r.Context()
 	idHash := digest(requestID)
-	var oidc any
-	if req.oidc != nil {
-		payload, err := json.Marshal(req.oidc)
-		if err != nil {
-			return err
-		}
-		oidc = string(payload)
-	}
-	args := []any{idHash, req.clientID, req.redirectURI, req.state, req.challenge, req.scope, req.expires, oidc}
+	args := []any{idHash, req.clientID, req.redirectURI, req.state, req.challenge, req.scope, req.expires}
 	if a.registeredLoginStartURI(req.clientID) == "" {
 		_, err := a.db.ExecContext(ctx, insert, args...)
 		return err
