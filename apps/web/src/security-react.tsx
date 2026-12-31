@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState, type FormEvent } from "react";
 import { json, request } from "./api";
 import { AccountLayout } from "./account-layout";
+import { newPasswordError, passwordHint } from "./account-validation";
 import { BusyLabel, LoadingStatus } from "./loading";
 import { PasskeysSection } from "./passkeys-react";
 import { SecurityStepUp, useSecurityStepUp } from "./security-step-up";
@@ -70,8 +71,10 @@ function SecurityApp() {
   const [passkeyCount, setPasskeyCount] = useState<number | null>(null);
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [totpCode, setTotpCode] = useState("");
+  const [codeError, setCodeError] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
+  const [passwordError, setPasswordError] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -104,21 +107,34 @@ function SecurityApp() {
   async function perform(path: string, body: unknown, failure: string, success: string, done?: (response: Response) => Promise<void> | void) {
     if (!stepUp.canEdit) { setError(tr("設定を変更する前に本人確認をしてください。", "Verify your identity before changing settings.")); return; }
     setBusy(true); setError(""); setNotice("");
+    setCodeError(""); setPasswordError("");
     try {
       const response = await request(path, body);
-      if (response.status === 401) {
-        const payload = await json<ErrorPayload>(response).catch((): ErrorPayload => ({}));
-        if (payload.error === "login_required") { location.assign(securityLoginURL(section === "overview" ? null : section)); return; }
-      }
-      if (response.status === 403) {
-        const payload = await json<ErrorPayload>(response).catch((): ErrorPayload => ({}));
-        if (payload.error === "step_up_required") {
+      if (!response.ok) {
+        const payload = await json<ErrorPayload>(response).catch(() => null);
+        if (response.status === 401 && payload?.error === "login_required") {
+          location.assign(securityLoginURL(section === "overview" ? null : section));
+          return;
+        }
+        if (response.status === 403 && payload?.error === "step_up_required") {
           stepUp.invalidate();
           if (path === "/auth/email-code/settings") void fetchStatus<EmailSettings>(path, setEmailSettings);
           return;
         }
+        if (payload?.error === "invalid_code" && (path === "/auth/totp/activate" || path === "/auth/totp/disable")) {
+          setCodeError(tr("認証コードを確認できませんでした。認証アプリに表示される最新の未使用の6桁コードで再試行してください。", "Could not verify the code. Try again with the latest unused six-digit code from your authenticator app."));
+          return;
+        }
+        if (path === "/auth/totp/disable" && payload?.error === "last_login_method") {
+          setError(tr("認証アプリを無効にする前に、別のログイン方法を設定してください。", "Set up another sign-in method before disabling the authenticator app."));
+          return;
+        }
+        if (path === "/auth/password" && payload?.error === "invalid_password") {
+          setPasswordError(tr("新しいパスワードを確認してください。", "Check your new password. ") + passwordHint());
+          return;
+        }
+        throw new Error(failure);
       }
-      if (!response.ok) throw new Error(failure);
       await done?.(response);
       setNotice(success);
     } catch {
@@ -144,12 +160,18 @@ function SecurityApp() {
   }
   function disableTotp(event: FormEvent) {
     event.preventDefault();
-    void perform("/auth/totp/disable", { code: totpCode }, tr("認証アプリを無効にできませんでした。別のログイン方法が必要です。", "Could not disable the authenticator app. Another sign-in method is required."), tr("認証アプリを無効にしました。", "Authenticator app disabled."), async () => {
+    void perform("/auth/totp/disable", { code: totpCode }, tr("認証アプリを無効にできませんでした。", "Could not disable the authenticator app."), tr("認証アプリを無効にしました。", "Authenticator app disabled."), async () => {
       setTotpCode(""); await fetchStatus<TotpStatus>("/auth/totp/status", setTotpStatus); await stepUp.reload();
     });
   }
   function changePassword(event: FormEvent) {
     event.preventDefault();
+    const validationError = newPasswordError(nextPassword);
+    if (validationError) {
+      setError(""); setNotice("");
+      setPasswordError(validationError);
+      return;
+    }
     void perform("/auth/password", { current: currentPassword, next: nextPassword }, tr("パスワードを更新できませんでした。現在のパスワードと入力内容を確認してください。", "Could not update your password. Check your current password and input."), tr("パスワードを更新しました。再度ログインしてください。", "Password updated. Please sign in again."), () => {
       setCurrentPassword(""); setNextPassword(""); setPasswordChanged(true);
     });
@@ -208,12 +230,36 @@ function SecurityApp() {
       <p>{tr("認証アプリは現在", "Authenticator app is currently ")}{totpStatus.enabled ? tr("有効", "enabled") : tr("無効", "disabled")}{tr("です。", ".")}</p>
       <p>{tr("認証アプリを有効にすると、ログイン用のメールコードは使えなくなります。端末を失くした場合に備え、復旧コードは安全な場所に保管してください。", "While your authenticator app is enabled, email codes are unavailable for sign-in. Keep your recovery codes somewhere safe in case you lose your device.")}</p>
       {!totpStatus.enabled && <Button type="button" onClick={() => void perform("/auth/totp/setup", {}, tr("設定を開始できませんでした。", "Could not start setup."), tr("認証アプリに秘密鍵を登録してください。", "Add the secret key to your authenticator app."), async (response) => setTotpSetup(await json<TotpSetup>(response)))} disabled={busy}><BusyLabel busy={busy}>{tr("設定を始める", "Start setup")}</BusyLabel></Button>}
-      {totpSetup && !totpStatus.enabled && <><p>{tr("認証アプリで次のリンクを開くか、秘密鍵を手動入力してください。", "Open this link in your authenticator app or enter the secret key manually.")}</p><p><a href={totpSetup.otpauth}>{tr("認証アプリで開く", "Open in authenticator app")}</a></p><pre>{totpSetup.secret}</pre><form onSubmit={activateTotp}><TextField id="totp-activate-code" label={tr("認証アプリの6桁コード", "Six-digit authenticator code")} showLabel required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" value={totpCode} onChange={setTotpCode} /><Button type="submit" variant="Primary" disabled={busy}><BusyLabel busy={busy}>{tr("有効にする", "Enable")}</BusyLabel></Button></form></>}
-      {totpStatus.enabled && <form onSubmit={disableTotp}><TextField id="totp-disable-code" label={tr("現在の6桁コード", "Current six-digit code")} showLabel required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" value={totpCode} onChange={setTotpCode} /><Button type="submit" disabled={busy}><BusyLabel busy={busy}>{tr("無効にする", "Disable")}</BusyLabel></Button></form>}
+      {totpSetup && !totpStatus.enabled && <>
+        <p>{tr("認証アプリで次のリンクを開くか、秘密鍵を手動入力してください。", "Open this link in your authenticator app or enter the secret key manually.")}</p>
+        <p><a href={totpSetup.otpauth}>{tr("認証アプリで開く", "Open in authenticator app")}</a></p>
+        <pre>{totpSetup.secret}</pre>
+      </>}
+      {(totpStatus.enabled || totpSetup) && <form onSubmit={totpStatus.enabled ? disableTotp : activateTotp}>
+        <TextField
+          id={totpStatus.enabled ? "totp-disable-code" : "totp-activate-code"}
+          label={totpStatus.enabled ? tr("現在の6桁コード", "Current six-digit code") : tr("認証アプリの6桁コード", "Six-digit authenticator code")}
+          showLabel required aria-required="true" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code"
+          value={totpCode} readOnly={busy} invalid={Boolean(codeError)} assistiveText={codeError && <span role="alert">{codeError}</span>}
+          onChange={(value) => { setTotpCode(value); setCodeError(""); }}
+        />
+        <Button type="submit" variant={totpStatus.enabled ? undefined : "Primary"} disabled={busy}>
+          <BusyLabel busy={busy}>{totpStatus.enabled ? tr("無効にする", "Disable") : tr("有効にする", "Enable")}</BusyLabel>
+        </Button>
+      </form>}
     </section>}
     {section === "password" && stepUp.canEdit && passwordStatus && <section className="security-detail">
       <p>{passwordStatus.has_password ? tr("現在のパスワードを入力して変更します。", "Enter your current password to change it.") : tr("ログインに使うパスワードを設定します。", "Set a password for signing in.")}</p>
-      {passwordChanged ? <a href={securityLoginURL("password")}>{tr("ログインし直す", "Sign in again")}</a> : <form onSubmit={changePassword}>{passwordStatus.has_password && <TextField id="current" label={tr("現在のパスワード", "Current password")} showLabel type="password" autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} />}<TextField id="next" label={tr("新しいパスワード（8文字以上）", "New password (8 characters or more)")} showLabel type="password" required minLength={8} autoComplete="new-password" value={nextPassword} onChange={setNextPassword} /><Button type="submit" variant="Primary" disabled={busy}><BusyLabel busy={busy}>{tr("更新する", "Update")}</BusyLabel></Button></form>}
+      {passwordChanged ? <a href={securityLoginURL("password")}>{tr("ログインし直す", "Sign in again")}</a> : <form onSubmit={changePassword}>
+        {passwordStatus.has_password && <TextField id="current" label={tr("現在のパスワード", "Current password")} showLabel type="password" autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} />}
+        <TextField
+          id="next" label={tr("新しいパスワード", "New password")} showLabel type="password"
+          required aria-required="true" autoComplete="new-password" value={nextPassword} readOnly={busy} invalid={Boolean(passwordError)}
+          assistiveText={passwordError ? <span role="alert">{passwordError}</span> : passwordHint()}
+          onChange={(value) => { setNextPassword(value); setPasswordError(""); }}
+        />
+        <Button type="submit" variant="Primary" disabled={busy}><BusyLabel busy={busy}>{tr("更新する", "Update")}</BusyLabel></Button>
+      </form>}
     </section>}
     {section === "passkeys" && <PasskeysSection stepUp={stepUp} />}
     {showRecoveryConfirm && <Modal title={recoveryStatus?.issued ? tr("復旧コードを再発行", "Reissue recovery codes") : tr("復旧コードを発行", "Generate recovery codes")} size="S" bottomSheet isOpen onClose={() => setShowRecoveryConfirm(false)} isDismissable closeButtonAriaLabel={tr("閉じる", "Close")}>
