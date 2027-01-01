@@ -36,7 +36,14 @@ function MfaMethodSelector({ method, methods, onChange }: { method: MfaMethod; m
 function MfaCodeField({ method, value, onChange }: { method: MfaMethod; value: string; onChange: (value: string) => void }) {
   const label = method === "totp" ? tr("認証アプリの6桁コード", "Six-digit authenticator code")
     : method === "recovery" ? tr("復旧コード", "Recovery code") : tr("メールコード", "Email code");
-  return <TextField id="factor" label={label} showLabel required inputMode={method === "recovery" ? "text" : "numeric"} pattern={method === "recovery" ? undefined : "[0-9]{6}"} autoComplete={method === "recovery" ? "off" : "one-time-code"} value={value} onChange={onChange} autoFocus />;
+  const recovery = method === "recovery";
+  const hint = tr("半角数字6桁で入力してください。", "Enter six digits (0–9).");
+  return <TextField id="factor" label={label} showLabel required aria-required="true" autoFocus
+    inputMode={recovery ? "text" : "numeric"} autoComplete={recovery ? "off" : "one-time-code"}
+    pattern={recovery ? undefined : "[0-9]{6}"} assistiveText={recovery ? undefined : hint}
+    onInvalid={(event) => { if (event.currentTarget.validity.patternMismatch) event.currentTarget.setCustomValidity(hint); }}
+    onInput={(event) => event.currentTarget.setCustomValidity("")}
+    value={value} onChange={onChange} />;
 }
 
 function MfaFeedback({ error, notice }: { error: string; notice: string }) {
@@ -491,7 +498,7 @@ function SecurityMfaApp() {
       <MfaMethodSelector method={method} methods={status.methods} onChange={(value) => { setMethod(value as StepUpMethod); setCode(""); }} />
       {method === "email" && <div className="actions"><Button type="button" fullWidth onClick={() => void sendCode()} disabled={busy}><BusyLabel busy={busyAction === "send"}>{sent ? tr("コードを再送信", "Resend code") : tr("登録メールへコードを送信", "Send code to registered email")}</BusyLabel></Button></div>}
       {(method !== "email" || sent) && <form id="form" onSubmit={(event) => void verify(event)} aria-busy={busy}>
-        <MfaCodeField method={method} value={code} onChange={setCode} />
+        <MfaCodeField key={method} method={method} value={code} onChange={setCode} />
         <div className="actions"><Button id="submit" type="submit" variant="Primary" fullWidth disabled={busy}><BusyLabel busy={busyAction === "verify"}>{tr("確認する", "Verify")}</BusyLabel></Button></div>
       </form>}
     </>}

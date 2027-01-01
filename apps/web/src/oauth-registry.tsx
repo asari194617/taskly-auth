@@ -9,6 +9,7 @@ import { AuthHeader } from "./auth-header";
 import { AuthFooter } from "./auth-footer";
 import { LocaleRoot, tr, useLocale } from "./i18n";
 import { BusyLabel, LoadingStatus } from "./loading";
+import { clientIDError, clientIDHint, parseExchanges, secretError, secretHint } from "./oauth-registry-validation";
 import { availableScopeChoices, scopeChoices, scopeDocument, scopeEntry, scopeSelection, type Scope, type ScopeChoice, type ScopeDefinition, type ScopeEntry, type ScopeSelection } from "./oauth-registry-scopes";
 interface Client {
   client_id: string; name: string; resource: string; redirect_uris: string[];
@@ -45,11 +46,18 @@ function blankClient(introspector: string): ClientDraft {
     introspection_client_id: introspector }, false, false);
 }
 
-function RegistryTextArea({ label, value, onChange, code = false, placeholder }: {
-  label: string; value: string; onChange: (value: string) => void; code?: boolean; placeholder?: string;
+type FieldIssue = { key: string; field: "id" | "secret" | "exchanges"; message: string };
+
+function fieldProps(field: FieldIssue["field"], issue: FieldIssue | null, hint?: string) {
+  const invalid = issue?.field === field;
+  return { id: `registry-${field}`, invalid, assistiveText: invalid ? issue.message : hint };
+}
+
+function RegistryTextArea({ label, value, onChange, code = false, issue = null }: {
+  label: string; value: string; onChange: (value: string) => void; code?: boolean; issue?: FieldIssue | null;
 }) {
   return <TextArea label={label} showLabel value={value} onChange={onChange} rows={code ? 8 : 3} maxRows={code ? 16 : 8}
-    spellCheck={false} className={code ? "registry-code" : undefined} placeholder={placeholder} />;
+    spellCheck={false} className={code ? "registry-code" : undefined} {...(code && fieldProps("exchanges", issue))} />;
 }
 
 function ScopeCard({ entry, update, remove }: {
@@ -154,14 +162,16 @@ function ScopeEditor({ draft, choices, update }: {
   </div>;
 }
 
-function ClientEditor({ draft, update, introspectors, scopeChoices }: {
+function ClientEditor({ draft, update, introspectors, scopeChoices, issue }: {
+  issue: FieldIssue | null;
   draft: ClientDraft; update: (draft: ClientDraft) => void; introspectors: string[]; scopeChoices: ScopeChoice[];
 }) {
   const { client } = draft;
   const introspectionChoices = introspectors.includes(client.introspection_client_id) ? introspectors : [client.introspection_client_id, ...introspectors];
   function field<K extends keyof Client>(key: K, value: Client[K]) { update({ ...draft, client: { ...client, [key]: value } }); }
   return <div className="registry-fields">
-    <TextField label="Client ID" showLabel value={client.client_id} onChange={(value) => field("client_id", value)} disabled={draft.existing} required />
+    <TextField label="Client ID" showLabel value={client.client_id} onChange={(value) => field("client_id", value)} disabled={draft.existing} required aria-required="true"
+      {...fieldProps("id", issue, draft.existing ? undefined : clientIDHint())} />
     <TextField label={tr("サービス名", "Service name")} showLabel value={client.name} onChange={(value) => field("name", value)} required />
     <TextField label="Resource URI" showLabel value={client.resource} onChange={(value) => field("resource", value)} placeholder="https://example.com/mcp" required />
     <DropdownSelector label={tr("イントロスペクションのクライアント", "Introspection client")} showLabel
@@ -176,18 +186,19 @@ function ClientEditor({ draft, update, introspectors, scopeChoices }: {
       <DropdownMenuItem value="secret">client_secret_basic</DropdownMenuItem>
     </DropdownSelector>
     {draft.confidential && <TextField label={tr("クライアントシークレット", "Client secret")} showLabel
-      type="password" autoComplete="new-password" minLength={32} maxLength={1024} value={draft.secret} onChange={(secret) => update({ ...draft, secret })}
-      placeholder={draft.originallyConfidential ? tr("空欄で現在の値を保持", "Leave blank to keep current secret") : tr("32 文字以上", "At least 32 characters")} />}
+      type="password" autoComplete="new-password" aria-required={!draft.originallyConfidential} value={draft.secret} onChange={(secret) => update({ ...draft, secret })}
+      {...fieldProps("secret", issue, secretHint(draft.originallyConfidential))} />}
   </div>;
 }
 
-function BackendEditor({ draft, update }: { draft: BackendDraft; update: (draft: BackendDraft) => void }) {
+function BackendEditor({ draft, update, issue }: { draft: BackendDraft; update: (draft: BackendDraft) => void; issue: FieldIssue | null }) {
   return <div className="registry-fields">
-    <TextField label="Client ID" showLabel value={draft.backend.client_id} onChange={(client_id) => update({ ...draft, backend: { ...draft.backend, client_id } })} disabled={draft.existing} required />
+    <TextField label="Client ID" showLabel value={draft.backend.client_id} onChange={(client_id) => update({ ...draft, backend: { ...draft.backend, client_id } })} disabled={draft.existing} required aria-required="true"
+      {...fieldProps("id", issue, draft.existing ? undefined : clientIDHint())} />
     <TextField label={tr("イントロスペクション用シークレット", "Introspection secret")} showLabel
-      type="password" autoComplete="new-password" minLength={32} maxLength={1024} value={draft.secret} onChange={(secret) => update({ ...draft, secret })}
-      placeholder={draft.existing ? tr("空欄で現在の値を保持", "Leave blank to keep current secret") : tr("32 文字以上", "At least 32 characters")} />
-    <RegistryTextArea label={tr("トークン交換の委任規則（JSON）", "Token exchange rules (JSON)")} code value={draft.exchanges} onChange={(exchanges) => update({ ...draft, exchanges })} />
+      type="password" autoComplete="new-password" aria-required={!draft.existing} value={draft.secret} onChange={(secret) => update({ ...draft, secret })}
+      {...fieldProps("secret", issue, secretHint(draft.existing))} />
+    <RegistryTextArea label={tr("トークン交換の委任規則（JSON）", "Token exchange rules (JSON)")} code issue={issue} value={draft.exchanges} onChange={(exchanges) => update({ ...draft, exchanges })} />
     <p className="account-intro">{tr("親クライアント・交換先 resource・イントロスペクション主体・必要スコープを指定します。", "Specify the parent client, target resource, introspection client and required scopes.")}</p>
   </div>;
 }
@@ -205,11 +216,25 @@ function RegistryApp() {
   const [message, setMessage] = useState("");
   const [verify, setVerify] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [issue, setIssue] = useState<FieldIssue | null>(null);
+  useEffect(() => {
+    // The invalid field may belong to a different editor. Focus after it mounts.
+    if (issue) document.getElementById(`registry-${issue.field}`)?.focus();
+  }, [issue]);
+
+  function reportIssue(draft: ClientDraft | BackendDraft, field: FieldIssue["field"], message: string) {
+    const registration = "client" in draft
+      ? tr(`OAuth クライアント（${clients.indexOf(draft) + 1}件目）`, `OAuth client #${clients.indexOf(draft) + 1}`)
+      : tr(`バックエンド（${backends.indexOf(draft) + 1}件目）`, `Backend #${backends.indexOf(draft) + 1}`);
+    setSelected(draft.key);
+    setIssue({ key: draft.key, field, message });
+    setError(`${registration}: ${message}`);
+  }
 
   function reset(registry: Registry) {
     const nextClients = Object.values(registry.clients).map((client) => clientDraft(client, registry.confidential_clients.includes(client.client_id)));
     setBase(registry); setClients(nextClients); setBackends(Object.values(registry.backends).map((backend) => backendDraft(backend)));
-    setSelected(""); setDirty(false); setConfirm(false);
+    setSelected(""); setDirty(false); setConfirm(false); setIssue(null);
   }
 
   async function load() {
@@ -233,7 +258,7 @@ function RegistryApp() {
     return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty]);
 
-  function changed() { setDirty(true); setConfirm(false); setError(""); setMessage(""); }
+  function changed() { setDirty(true); setConfirm(false); setError(""); setMessage(""); setIssue(null); }
   function updateClient(value: ClientDraft) {
     setClients((items) => items.map((item) => item.key === value.key ? value : item));
     changed();
@@ -253,38 +278,47 @@ function RegistryApp() {
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!base || !dirty || saving || !confirm) return;
-    setError(""); setMessage(""); setVerify(false);
-    const allIDs = [...clients.map((draft) => draft.client.client_id), ...backends.map((draft) => draft.backend.client_id)];
-    if (allIDs.some((id) => !/^[A-Za-z0-9._~-]{1,128}$/.test(id)) || new Set(allIDs).size !== allIDs.length) {
-      setError(tr("クライアント ID が空欄、不正、または重複しています。", "Client IDs must be valid and unique.")); return;
+    setError(""); setMessage(""); setVerify(false); setIssue(null);
+    // Check immutable IDs first so duplicates point to the editable registration.
+    const usedIDs = new Set<string>();
+    for (const draft of [...clients, ...backends].sort((a, b) => Number(b.existing) - Number(a.existing))) {
+      const id = "client" in draft ? draft.client.client_id : draft.backend.client_id;
+      const problem = clientIDError(id, usedIDs);
+      if (problem) return reportIssue(draft, "id", problem);
+      usedIDs.add(id);
     }
     const clientSecrets: [string, string][] = [], backendSecrets: [string, string][] = [];
-    let clientEntries: [string, Client][], backendEntries: [string, Backend][];
-    try {
-      clientEntries = clients.map((draft) => {
-        const id = draft.client.client_id;
-        let settings: ReturnType<typeof scopeDocument>;
-        try {
-          settings = scopeDocument(draft.scopes);
-          if (!Object.keys(settings.scopes).length) throw new Error();
-        } catch {
-          setSelected(draft.key);
-          throw new Error(`${draft.client.name || id}: ${tr("スコープ名、説明、必須スコープを確認してください。", "Check scope names, descriptions and required scopes.")}`);
-        }
-        const { scopes, required } = settings;
-        if (draft.confidential && !draft.originallyConfidential && draft.secret.length < 32) throw new Error();
-        if (draft.confidential && draft.secret) clientSecrets.push([id, draft.secret]);
-        if (!draft.confidential) clientSecrets.push([id, ""]);
-        return [id, { ...draft.client, redirect_uris: lines(draft.redirects), scopes,
-          required_scopes: required.length || draft.client.required_scopes !== null ? required : null }];
-      });
-      backendEntries = backends.map((draft) => {
-        const id = draft.backend.client_id, exchanges = JSON.parse(draft.exchanges) as Exchange[];
-        if (!Array.isArray(exchanges) || (!draft.existing && draft.secret.length < 32)) throw new Error();
-        if (draft.secret) backendSecrets.push([id, draft.secret]);
-        return [id, { ...draft.backend, exchanges: exchanges.length ? exchanges : undefined }];
-      });
-    } catch (cause) { setError(cause instanceof Error && !(cause instanceof SyntaxError) && cause.message ? cause.message : tr("JSON の形式と、新規シークレットの長さを確認してください。", "Check the JSON format and the length of new secrets.")); return; }
+    const clientEntries: [string, Client][] = [], backendEntries: [string, Backend][] = [];
+    for (const draft of clients) {
+      const id = draft.client.client_id;
+      let settings: ReturnType<typeof scopeDocument>;
+      try {
+        settings = scopeDocument(draft.scopes);
+        if (!Object.keys(settings.scopes).length) throw new Error();
+      } catch {
+        setSelected(draft.key);
+        setError(`${draft.client.name || id}: ${tr("スコープ名、説明、必須スコープを確認してください。", "Check scope names, descriptions and required scopes.")}`);
+        return;
+      }
+      const { scopes, required } = settings;
+      if (draft.confidential) {
+        const problem = secretError(draft.secret, draft.originallyConfidential);
+        if (problem) return reportIssue(draft, "secret", problem);
+        if (draft.secret) clientSecrets.push([id, draft.secret]);
+      } else clientSecrets.push([id, ""]);
+      clientEntries.push([id, { ...draft.client, redirect_uris: lines(draft.redirects), scopes,
+        required_scopes: required.length || draft.client.required_scopes !== null ? required : null }]);
+    }
+    for (const draft of backends) {
+      const id = draft.backend.client_id;
+      const result = parseExchanges(draft.exchanges);
+      if (result.error !== undefined) return reportIssue(draft, "exchanges", result.error);
+      const problem = secretError(draft.secret, draft.existing);
+      if (problem) return reportIssue(draft, "secret", problem);
+      const exchanges = result.exchanges as Exchange[];
+      if (draft.secret) backendSecrets.push([id, draft.secret]);
+      backendEntries.push([id, { ...draft.backend, exchanges: exchanges.length ? exchanges : undefined }]);
+    }
     setSaving(true);
     try {
       const response = await request(path, { revision: base.revision, clients: Object.fromEntries(clientEntries), backends: Object.fromEntries(backendEntries),
@@ -304,6 +338,7 @@ function RegistryApp() {
 
   const activeClient = clients.find((draft) => draft.key === selected);
   const activeBackend = backends.find((draft) => draft.key === selected);
+  const activeIssue = issue?.key === selected ? issue : null;
   return <CharcoalProvider><div className="registry-page">
     <AuthHeader><a href="/profile">{tr("アカウント", "Account")}</a></AuthHeader>
     <main className="registry-main">
@@ -324,8 +359,8 @@ function RegistryApp() {
               {backends.map((draft) => <Clickable key={draft.key} type="button" className="registry-item" aria-pressed={selected === draft.key} onClick={() => setSelected(draft.key)}><strong>{draft.backend.client_id || tr("新規バックエンド", "New backend")}</strong><span>{tr("イントロスペクション", "Introspection")}</span></Clickable>)}
             </aside>
             <section className="registry-editor">
-              {activeClient && <><h2>{tr("OAuth クライアントの設定", "OAuth client settings")}</h2><ClientEditor draft={activeClient} update={updateClient} introspectors={[base.legacy_introspection_client_id, ...backends.map((draft) => draft.backend.client_id).filter(Boolean)]} scopeChoices={scopeChoices(base.scope_catalog ?? [], Object.values(base.clients), activeClient.client.resource, activeClient.client.client_id)} /></>}
-              {activeBackend && <><h2>{tr("バックエンドの設定", "Backend settings")}</h2><BackendEditor draft={activeBackend} update={updateBackend} /></>}
+              {activeClient && <><h2>{tr("OAuth クライアントの設定", "OAuth client settings")}</h2><ClientEditor draft={activeClient} update={updateClient} issue={activeIssue} introspectors={[base.legacy_introspection_client_id, ...backends.map((draft) => draft.backend.client_id).filter(Boolean)]} scopeChoices={scopeChoices(base.scope_catalog ?? [], Object.values(base.clients), activeClient.client.resource, activeClient.client.client_id)} /></>}
+              {activeBackend && <><h2>{tr("バックエンドの設定", "Backend settings")}</h2><BackendEditor draft={activeBackend} update={updateBackend} issue={activeIssue} /></>}
               {!activeClient && !activeBackend && <div className="registry-empty"><h2>{tr("登録の詳細", "Registration details")}</h2><p>{tr("左の一覧から登録を選択するか、新しい登録を追加してください。", "Select a registration from the list or add a new one.")}</p></div>}
               {(activeClient || activeBackend) && <Button type="button" onClick={() => remove(selected)}>{tr("この登録を削除", "Remove this registration")}</Button>}
             </section>
