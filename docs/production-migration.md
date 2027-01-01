@@ -14,7 +14,9 @@ Taskly は `infra-db-1` (MySQL 8.4) を使い、認証 API を配置するホス
 
 検証用・本番用の `AUTH_DSN` には `?parseTime=true&charset=utf8mb4&loc=UTC` を付ける。認証 API は起動時に DSN を検査する。
 
-## DNS
+## 初回移行時の DNS と公開確認
+
+ここでは R2 を使った初回移行時の構成を記録します。現在の認証 UI は Workers Static Assets から配信します。現行の Worker route と公開確認は [認証 UI の静的配信仕様](static-ui-r2.md#workers-static-assets-の設定とデプロイ) を参照してください。
 
 Cloudflare の DNS と R2 custom domain で以下を設定します。API と旧予定 UI は本番ホストを向け、新 UI は R2 が管理する custom domain とします。
 
