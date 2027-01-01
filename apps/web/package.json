@@ -14,7 +14,7 @@
     "deploy:assets": "cd worker && vite build && cf deploy --prebuilt"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/client-s3": "^3.1198.0",
     "@cloudflare/vite-plugin": "2.2.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "@charcoal-ui/react": "^6.6.0",
-    "@charcoal-ui/theme": "^6.6.0",
+    "@charcoal-ui/theme": "^6.7.0",
     "@sentry/browser": "^11.29.0",
     "react": "^19.3.1",
     "react-aria": "^3.54.0",
